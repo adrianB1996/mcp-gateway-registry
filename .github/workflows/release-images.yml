@@ -43,6 +43,10 @@ jobs:
             dockerfile: docker/Dockerfile.mcp-server
             extra_build_args: |-
               SERVER_DIR=servers/mcpgw
+          # OpenAPI MCP servers (issue #2022). Built from the repo root because the
+          # image copies the registry's SSRF guard and sync-token verifier.
+          - service: openapi-mcp
+            dockerfile: docker/Dockerfile.openapi-mcp
 
     steps:
       - name: Checkout code
@@ -94,6 +98,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             BUILD_VERSION=${{ github.ref_name }}
+            APT_CACHE_EPOCH=${{ github.run_id }}-${{ github.run_attempt }}
             ${{ matrix.extra_build_args }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
