@@ -2,8 +2,8 @@
 
 A plan for a registry that learns from its own use. Every search records the goal, the gateway sees which tools and skills the caller then used, and the next search for a similar goal gets those back as "worked before".
 
-- Status: Phase 0 in progress. The corpus, fake MCP servers, retrieval harness, whole-task runner, metrics and pilot measurement script are in [`scripts/brain_eval/`](../../scripts/brain_eval/README.md), and `agents/agent.py` has an Ollama provider. None of it has run against a real registry yet.
-- Phase 0 to 3 run on a local Docker Compose stack with an 8 GB GPU. No deployment with real users exists yet, so the question of whether people repeat goals waits for the pilot (see Phases).
+- Status: Phase 0 in progress. The corpus, fake MCP servers, retrieval harness, whole-task runner, metrics and pilot measurement script are in [`scripts/brain_eval/`](../../scripts/brain_eval/README.md), and `agents/agent.py` has an Ollama provider. The retrieval and whole-task baselines have run on a local stack with `qwen3:8b`, and four local models have been compared on a fixed subset of tasks. See [Where Phase 0 stands](#where-phase-0-stands).
+- Phase 0 to 3 run on a local Docker Compose stack with one consumer GPU (the local machine has a 12 GB RTX 4070). No deployment with real users exists yet, so the question of whether people repeat goals waits for the pilot (see Phases).
 - Written against commit `3128817` of this fork of `agentic-community/mcp-gateway-registry`. The work stays in the fork for now.
 - Code references were re-checked on 2026-11-11.
 
@@ -416,7 +416,7 @@ All tests run at 1,000 and 10,000 tools. Every comparison reports a paired 95% c
 
 ### Models
 
-Retrieval scoring uses no LLM. Whole-task runs use `qwen3:8b` on Ollama, pinned by digest, at temperature 0 with an 8,192-token context. The 4-bit build takes about 5.2 GB, so with that context it fits the team's 8 GB GPU. `qwen3:4b` is the fallback for smaller GPUs. The registry's embedding model runs on the CPU, so it does not compete with Ollama for GPU memory.
+Retrieval scoring uses no LLM. Whole-task runs use `nemotron-3.5-lightning:30b` on Ollama, pinned by digest, at temperature 0 with an 8,192-token context and thinking off. It is a mixture-of-experts model, 30B parameters with 3B active, and its 4-bit build takes 25 GB, so on the local 12 GB GPU Ollama runs about 60% of it from RAM. It was chosen over `qwen3:8b`, `qwen3.6:35b` and `inkling-2-mini` in a comparison on 45 tasks (see Where Phase 0 stands). `qwen3:8b` is the fallback for an 8 GB GPU with less RAM; it completes about half as many tasks, so runs on different models are never compared with each other. The registry's embedding model runs on the CPU, so it does not compete with Ollama for GPU memory.
 
 Each phase's final run repeats on Claude Opus 5.5 (`claude-opus-5-5`). A strong model picks well among many tools without help, which makes it the harder test for the brain, and if the two models disagree the Opus number decides. Claude Fable 5.2 is more capable and costs twice as much per token. One run on it before the Phase 4 decision is a reasonable extra check. The report-rate test also records how often each model reports unprompted, since a model that ignores the `report` field changes what the brain can learn.
 
@@ -432,6 +432,114 @@ Each phase's final run repeats on Claude Opus 5.5 (`claude-opus-5-5`). A strong 
 | 3 | Shared use cases, behind `BRAIN_SHARED_ENABLED`: the joining, merging and retiring half of the daily job, the graph snapshot with its version number, the use case editor and the reporting page | Arm D beats arm C on another user's goal, loses nothing elsewhere, and passes the duplicates, hand-made and poisoning tests |
 | Pilot | A small group of real users works through the gateway for about two weeks with the brain off, and `measure_deployment.py` runs on their audit records | The report shows callers repeating tool sets, alone and across users |
 | 4 | `BRAIN_ENABLED` defaults to on | Goals 1 to 4 hold on the final Claude runs, and the pilot passed |
+
+### Where Phase 0 stands
+
+Updated 2026-11-29. Branch `feat/brain-eval-task-runner`. Every run below is filed, with its report and how it was produced, in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), and runs are compared with `scripts/brain_eval/compare_runs.py`.
+
+| Piece | State |
+|---|---|
+| Corpus, fake MCP servers, metrics, pilot script | Built and merged |
+| Retrieval harness | Built; first baseline run on the local stack |
+| Whole-task runner, Ollama provider | Built; token refresh added so a run can outlast a five-minute Keycloak token |
+| Whole-task baseline on `qwen3:8b` | Run on all 222 tasks |
+| Comparison of larger local models | Done on 45 tasks; `nemotron-3.5-lightning:30b` chosen as the eval model |
+| Whole-task baseline on `nemotron-3.5-lightning:30b` | Run on all 222 tasks; this is arm A |
+| One command reproduces the baseline | Done: `scripts/brain_eval/run_baseline.py` runs and files a baseline, and its first run reproduced the filed retrieval and quick-check results exactly |
+| Claude Opus 5.5 confirmation pass | Not run; needs an Anthropic API key |
+| Scale runs at 1,000 and 10,000 tools | Not run; the padded corpora build and match `manifest.json` |
+| Full test suite | Passes on Linux: 10,846 tests in a Python 3.14 container on the stack's MongoDB network, after converting the Windows checkout's shell scripts to LF; one more needs `curl`, which the test image lacks. On Windows itself about 100 tests fail for platform reasons (`fcntl`, POSIX file modes, `bash`, default encodings), none in code this branch touches |
+
+Retrieval baseline, arm A, core corpus of 167 tools, skills loaded:
+
+| Lookups | Queries | Top-1 | NDCG@10 | Recall@10 |
+|---|---|---|---|---|
+| Server purpose | 33 | 0.85 | 0.90 | 0.94 |
+| Skill | 33 | 0.94 | 0.98 | 1.00 |
+| Tool name | 97 | 0.94 | 0.95 | 0.95 |
+| Tool capability | 33 | 0.33 | 0.68 | 0.92 |
+
+The collision ladder scores 0.5 top-1 at levels 1, 5 and 10. In 19 of 40 cases the right server's copy of the generic tool is not in the results at all, so the misses come from tools never reaching the result list rather than from bad ordering. Tool capability is the weak category: the right tool is usually found (recall 0.92) but ranks first a third of the time. That is the gap Phase 1 targets.
+
+Whole-task baseline, arm A, `qwen3:8b` at temperature 0, all 222 tasks, 18 minutes:
+
+| Slice | Tasks | Completion |
+|---|---|---|
+| All | 222 | 0.37 |
+| Tuning, hidden | 98, 124 | 0.41, 0.34 |
+| One, two, three expected tools | 126, 57, 39 | 0.56, 0.19, 0.00 |
+| Billing for EMEA, Americas | 18, 18 | 0.28, 0.50 |
+
+The agent rarely chains calls: no three-tool task completed, and in 50 tasks it called some of the right tools but not all. In 58 tasks it called no tool at all, and in 32 it called only wrong ones. Eleven calls went to an action tool the task did not ask for, such as `void_invoice` when asked whether an invoice was paid. Four tasks hit the time or step limit. The billing split shows the agent leaning to one backend when it cannot know who asks, which is the gap memory is meant to close.
+
+Much of this gap is the 8B model rather than search, so four local models were compared on the same 45 tasks (every fifth task, `run_tasks.py --every 5`, covering every domain), with the same settings: temperature 0, seed 0, an 8,192-token context, thinking off. The machine has a 12 GB RTX 4070 and 32 GB of RAM. The larger models do not fit in 12 GB, so Ollama splits them between GPU and CPU, and the CPU share sets their speed.
+
+| Model | Size, split | Completion | One, two, three tools | Median per task | 45 tasks |
+|---|---|---|---|---|---|
+| `qwen3:8b` | 5.2 GB, all GPU | 0.33 | 0.52, 0.17, 0.00 | 4 s | 3 min |
+| `qwen3.6:35b` (MoE, about 3B active) | 22 GB, 58% CPU | 0.62 | 0.80, 0.67, 0.00 | 27 s | 27 min |
+| `nemotron-3.5-lightning:30b` (MoE, 3B active) | 25 GB, 62% CPU | 0.69 | 0.88, 0.67, 0.12 | 15 s | 19 min |
+| `inkling-2-mini` (26B, 5.4B active) | 19 GB, 98% GPU | 0.44 on the 16 tasks it finished | | 146 s | stopped |
+
+Paired against `qwen3:8b` on the same tasks, `qwen3.6:35b` gains 0.29 (95% interval 0.16 to 0.42) and `nemotron-3.5-lightning` gains 0.36 (0.20 to 0.51). Between the two, `nemotron-3.5-lightning` leads by 0.07, an interval of -0.07 to 0.20, so 45 tasks do not separate them on accuracy. It is faster, and it is the only model that completed any three-tool task. `inkling-2-mini` was stopped: it was slower than the rest by a wide margin, and behind both larger models on the tasks it finished.
+
+Most of a task's time went on reading the prompt, not writing the answer. Each model turn sends about 1,850 new tokens, mostly search results, and Ollama read them 512 tokens at a time at about 390 tokens a second. With most weights in RAM, every batch streams them across PCIe again, so the agent now asks for batches of 4,096 (`OLLAMA_NUM_BATCH` in `agents/agent.py`). That reads prompts at about 1,600 tokens a second and leaves generation, at about 42 tokens a second, unchanged. On the same 45 tasks the run took 11.8 minutes instead of 19.3, with the same outcome on 44 tasks, so a full run takes about an hour. Trimming the search results would save under a second a turn now, and would change what the agent reads, so they are left as they are. Other inference engines would not help on this machine: vLLM and SGLang need the whole model in GPU memory, and LM Studio runs the same llama.cpp that Ollama now wraps.
+
+It is now the eval model, and its full whole-task baseline replaces the `qwen3:8b` one as arm A, since arms compare only on the same model.
+
+Whole-task baseline, arm A, `nemotron-3.5-lightning:30b`, all 222 tasks, 60 minutes:
+
+| Slice | Tasks | Completion |
+|---|---|---|
+| All | 222 | 0.64 |
+| Tuning, hidden | 98, 124 | 0.78, 0.53 |
+| Hidden, goal seen in tuning or not | 49, 75 | 0.67, 0.44 |
+| One, two, three expected tools | 126, 57, 39 | 0.84, 0.49, 0.21 |
+| Billing for EMEA, Americas | 18, 18 | 0.56, 0.67 |
+
+Against `qwen3:8b` on the same tasks it gains 0.27 (95% interval 0.21 to 0.33), winning 65 tasks and losing 5. Chaining is still the weak point, and 13 calls went to an action tool the task did not ask for. The hidden tasks score 0.53, well short of the nine in ten at which Phase 2 would have no gap to close, so the plan goes on to Phase 1.
+
+Findings from the first runs, each fixed or worked around in the branch:
+
+- The registry keeps tools inside their server's document, so a search for `tool` alone returns nothing. The harness now searches servers and tools together, as agents do.
+- With the stock agent prompt, `qwen3:8b` answered in prose without searching. The runner uses its own short prompt and records it in the report.
+- The prebuilt images are newer than this branch's compose file and check the SSRF allowlist in the auth server too. The local stack needs a gitignored override for that. It is a security relaxation for local use only, described in the eval README under "Local-only security overrides". Picking up upstream's compose file removes the need for the override file.
+- The local machine's GPU has 12 GB, more than the 8 GB this plan assumed, which is what made the larger models worth comparing. Two of them needed Ollama 0.40 or later.
+- A Keycloak access token lives five minutes. The runner now mints a fresh one with the client credentials grant before each task as needed; the full run used seven tokens with no authorization failures.
+
+### Phase 1 plan
+
+Written 2026-11-29 from upstream `main` (`1a09d6d7`) and the arm A baseline.
+
+How search finds tools today, in `registry/repositories/documentdb/search_repository.py`:
+
+1. Each server has one vector, built from its name, description, tags, every tool's name and description, and its metadata. Tools have no vector of their own.
+2. A search finds servers by vector and keyword, then ranks the tools inside them by keyword overlap only: 0.5 for each query word in the tool's name, 0.3 for each in its description (`_score_tool_relevance`).
+3. At most `max(3, 0.6 x max_results)` tools come back (`_tool_extraction_limit`).
+4. A skill's vector is built from its name, description, tags and metadata. The SKILL.md body is not indexed.
+
+That explains the baseline. A request phrased the way a user would say it shares few words with a tool's name, so the right tool is usually found (recall 0.92) but ranks first a third of the time. A generic tool such as `search` can only appear through its server's rank, so in 19 of 40 collision cases the right copy never reaches the results.
+
+The change:
+
+- Index each model-visible tool as its own search entry, with a vector built from the tool's name, description and parameter names plus its server's name, description and tags. Rank tools by their own hybrid score (vector and keyword, as servers are ranked today) instead of by keyword overlap inside server hits. Server and agent results stay as they are.
+- Add the SKILL.md body, trimmed to the embedding model's input limit, to each skill's vector text.
+- Tool annotations, listed for this phase as #1818, are already in upstream: search copies each tool's MCP hints onto its result (`_attach_tool_annotations`). Nothing is left to do for them.
+
+The work starts from upstream `main`, not from this branch. The arm A baseline ran on upstream's prebuilt images, so a branch from upstream compares like with like, and it picks up upstream's compose file, which makes the local auth-server override unnecessary. Because the change is in registry code, the stack is built locally (`./build_and_run.sh` without `--prebuilt`) for arm B.
+
+What arm B has to show, each as a paired comparison filed under `evaluations/knowledge-graph-search/`:
+
+| Test | Arm A | Target for arm B |
+|---|---|---|
+| Tool capability top-1, core corpus | 0.33 | Clearly higher, with the paired interval above zero |
+| Collision cases where the right copy is missing | 19 of 40 | Few or none, since server context now separates the copies |
+| Every other lookup category | see the baseline | No more than 0.03 NDCG@10 lower |
+| The same tests at 1,000 and 10,000 tools | not run yet | Run arm A at scale first, then hold the same targets |
+| Whole-task completion, `nemotron-3.5-lightning` | full run under way | Higher, with the paired interval above zero |
+| Search latency and index time at 10,000 tools | not measured | Reported; one vector per tool takes the 10,000-tool corpus from 1,252 entries to about 11,000 |
+
+If arm B leads the agent to the right tools on nine of ten hidden tasks, Phase 2 has no gap to close, as set out below.
 
 Phases 0 and 1 are the first release. They help every user of search, need none of the brain, and can go upstream. Each later phase is built only if the one before it passed.
 
@@ -492,4 +600,4 @@ Settings, all off or conservative by default:
 - The learning job looks up similar use cases before creating one, and joins a search to an existing use case when the vectors are close and the tools overlap.
 - The brain never reorders or removes search results.
 - The shared graph is a hand-built adjacency structure in each registry process. There is no graph database.
-- The eval agent runs `qwen3:8b` on Ollama, and the confirmation pass runs Claude Opus 5.5.
+- The eval agent runs `nemotron-3.5-lightning:30b` on Ollama, chosen over three other local models on the same tasks, and the confirmation pass runs Claude Opus 5.5.
