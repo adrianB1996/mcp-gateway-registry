@@ -1,6 +1,6 @@
 # Evaluations
 
-Filed results for features whose quality is measured rather than asserted. Each feature has a folder with an index of its runs, and each run has its own folder with the raw report and a note on how it was produced. Decisions about a feature, such as which model the eval uses or whether a change helped, cite a run here.
+Filed results for features whose quality is measured rather than asserted. What the results taught us, and the draft merge request summary, are written up in [eval_docs/](../eval_docs/README.md). Each feature has a folder with an index of its runs, and each run has its own folder with the raw report and a note on how it was produced. Decisions about a feature, such as which model the eval uses or whether a change helped, cite a run here.
 
 | Feature | Index | Tooling |
 |---|---|---|

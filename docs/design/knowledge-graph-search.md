@@ -435,7 +435,7 @@ Each phase's final run repeats on Claude Opus 5.5 (`claude-opus-5-5`). A strong 
 
 ### Where Phase 0 stands
 
-Updated 2026-11-29. Branch `feat/brain-eval-task-runner`. Every run below is filed, with its report and how it was produced, in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), and runs are compared with `scripts/brain_eval/compare_runs.py`.
+Updated 2026-11-29. Branch `feat/brain-eval-task-runner`. Every run below is filed, with its report and how it was produced, in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), and runs are compared with `scripts/brain_eval/compare_runs.py`. What each run taught us is in [eval_docs/knowledge-graph-search/findings-log.md](../../eval_docs/knowledge-graph-search/findings-log.md).
 
 | Piece | State |
 |---|---|

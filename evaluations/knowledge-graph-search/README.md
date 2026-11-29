@@ -1,6 +1,6 @@
 # Knowledge-graph search evaluations
 
-Results for the plan in [docs/design/knowledge-graph-search.md](../../docs/design/knowledge-graph-search.md). The tooling and how to run it are in [scripts/brain_eval/README.md](../../scripts/brain_eval/README.md). The rules for filing a run are in [the evaluations README](../README.md).
+Results for the plan in [docs/design/knowledge-graph-search.md](../../docs/design/knowledge-graph-search.md). The tooling and how to run it are in [scripts/brain_eval/README.md](../../scripts/brain_eval/README.md). The rules for filing a run are in [the evaluations README](../README.md). Findings from these runs are in [eval_docs/knowledge-graph-search/findings-log.md](../../eval_docs/knowledge-graph-search/findings-log.md).
 
 ## Current baselines
 
