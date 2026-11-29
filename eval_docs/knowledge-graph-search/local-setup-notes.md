@@ -9,9 +9,9 @@ What it took to run the eval on the local machine, beyond [scripts/brain_eval/RE
 | Override | Where | What it relaxes | Undo |
 |---|---|---|---|
 | `SSRF_ALLOWED_HOSTS=host.docker.internal` | `.env` | The registry's health checks and proxy may connect to any service on the Docker host | Empty the value and recreate the stack |
-| The same setting passed to `auth-server` | `docker-compose.override.yml` | The auth server's MCP proxy may forward tool calls, with the caller's credentials, to any service on the Docker host | Delete the file and recreate the stack |
+| The same setting passed to `auth-server` | Upstream `docker-compose.yml` passes it through from `.env` (the Phase 0 branch needed `docker-compose.override.yml`, now retired) | The auth server's MCP proxy may forward tool calls, with the caller's credentials, to any service on the Docker host | Empty the `.env` value and recreate the stack |
 
-Why: the fake MCP servers run on the host, and `host.docker.internal` resolves to a private address. The risk: anyone who can register a server can point it at a port on the machine, such as Ollama on 11434. The override file is needed only because this branch's compose file is older than the prebuilt images; Phase 1, branched from upstream `main`, drops it. See [finding 5](findings-log.md#5-security-the-eval-needs-the-ssrf-guard-relaxed-locally).
+Why: the fake MCP servers run on the host, and `host.docker.internal` resolves to a private address. The risk: anyone who can register a server can point it at a port on the machine, such as Ollama on 11434. The override file was needed only because the Phase 0 branch's compose file was older than the prebuilt images; on the Phase 1 base, merged with upstream `main`, it is retired. See [finding 5](findings-log.md#5-security-the-eval-needs-the-ssrf-guard-relaxed-locally).
 
 ## Windows and Docker Desktop
 
@@ -22,15 +22,17 @@ Why: the fake MCP servers run on the host, and `host.docker.internal` resolves t
 | `python3` in Git Bash is the Microsoft Store stub | `build_and_run.sh` cannot generate secrets | Pre-fill `SECRET_KEY`, `AUTH_SERVER_NGINX_MARKER_SECRET`, `DOCUMENTDB_PASSWORD`, `METRICS_KEY_PEPPER` and `OPENBAO_TOKEN` in `.env` |
 | `jq` missing | The Keycloak setup scripts fail | `winget install jqlang.jq` |
 | `uv` missing (the pip package has no binary) | Nothing runs | `winget install astral-sh.uv`, then `uv python install 3.14` |
-| `core.autocrlf=true` | Corpus hashes and shell scripts break | `.gitattributes` for the fixtures; LF conversion for scripts run in Linux containers ([finding 4](findings-log.md#4-windows-line-endings-broke-the-corpus-hashes), [finding 15](findings-log.md#15-the-full-test-suite-passes-on-linux-not-on-windows)) |
+| `core.autocrlf=true` | Corpus hashes and shell scripts break, and the local image build fails reading `uv.lock` | `.gitattributes` for the fixtures; for a local build, check the worktree out with LF (`git -c core.autocrlf=false checkout` of the unmodified files) ([finding 4](findings-log.md#4-windows-line-endings-broke-the-corpus-hashes), [finding 15](findings-log.md#15-the-full-test-suite-passes-on-linux-not-on-windows), [finding 20](findings-log.md#20-a-windows-checkout-cannot-build-the-images)) |
 | An expired Hugging Face token is cached | The embeddings model download fails with 401 for a public model | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` for the download |
+| Building locally (without `--prebuilt`) runs `npm install` and `npm run build` on the host first | With Node 20.13 the frontend build fails: Vite 8 needs Node 20.19 or later, and the Windows `rolldown` binary is missing | Skip the host step: `docker/Dockerfile.registry` builds the frontend itself in a `node:26` stage, and `.dockerignore` excludes `frontend/node_modules`. The local script copy skips it |
 | `[::1]:80` belongs to WSL's relay | Usually harmless; `localhost` works once nginx is up | Use `127.0.0.1` when checking |
 
 ## Ollama
 
 - Ollama 0.40 or later is needed for `nemotron-3.5-lightning` and `inkling-2-mini`.
 - A model left loaded holds RAM (`llama-server` held 8.5 GB); `ollama stop <model>` before switching.
-- The first load at a new `num_batch` once crashed `llama-server` (status `0xc0000409`); the retry worked.
+- Loading the model sometimes fails with status `0xc0000409` ("CUDA error: shared object initialization failed" in Ollama's `server.log`); the next load works. `run_baseline.py` loads the model with retries before the tasks, so this no longer costs a task ([finding 23](findings-log.md#23-llama-server-sometimes-fails-to-load-the-model)).
+- Use `uv run --frozen`: a plain `uv run` re-resolves and removes the `exclude-newer` cutoff from `uv.lock`.
 - Grafana and Prometheus are not needed for the eval; stopping them frees memory.
 
 ## Running the full test suite on Windows

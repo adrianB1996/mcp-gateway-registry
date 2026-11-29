@@ -131,3 +131,13 @@ def test_table_shows_warnings_and_every_slice():
     assert "WARNING: The runs used different models" in text
     assert "expected tools:" in text
     assert "B = new, A = base" in text
+
+
+@pytest.mark.parametrize("name", ["report.json", "retrieval.json", "tasks.json"])
+def test_reports_in_a_run_folder_are_named_by_the_folder(name):
+    from pathlib import Path
+
+    from brain_eval.compare_runs import run_label
+
+    assert run_label(Path("runs") / "2026-11-29-arm-a" / name) == "2026-11-29-arm-a"
+    assert run_label(Path("candidate.json")) == "candidate"

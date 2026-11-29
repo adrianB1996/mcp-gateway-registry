@@ -4,15 +4,15 @@ Results for the plan in [docs/design/knowledge-graph-search.md](../../docs/desig
 
 ## Current baselines
 
-Later arms are compared with these. Arm A is today's search with nothing learned.
+Later arms are compared with these. Arm A is today's search with nothing learned. Phase 1 changes the merged upstream code, so arm B is compared with arm A on the stack built locally from that code.
 
 | What | Run | Headline |
 |---|---|---|
-| Retrieval, core corpus | [2026-11-28-retrieval-arm-a-core](runs/2026-11-28-retrieval-arm-a-core/run.md) | Tool capability top-1 0.33, tool name 0.94, server purpose 0.85, skill 0.94 |
-| Whole tasks, eval model | [2026-11-29-tasks-arm-a-nemotron](runs/2026-11-29-tasks-arm-a-nemotron/run.md) | Completion 0.64: 0.84, 0.49 and 0.21 with one, two and three tools; hidden 0.53 |
-| Quick check, 45 tasks | [2026-11-29-nemotron-num-batch](runs/2026-11-29-nemotron-num-batch/run.md) | Completion 0.67 in 12 minutes |
+| Retrieval, core corpus | [2026-11-29-arm-a-phase1-base](runs/2026-11-29-arm-a-phase1-base/run.md) | Tool capability top-1 0.33, tool name 0.94, server purpose 0.85, skill 0.94 (same as on the prebuilt images) |
+| Whole tasks, eval model | [2026-11-29-arm-a-phase1-base](runs/2026-11-29-arm-a-phase1-base/run.md) | Completion 0.64: 0.83, 0.51 and 0.21 with one, two and three tools; hidden 0.53 |
+| Quick check, 45 tasks | [2026-11-29-quick-repro-merged](runs/2026-11-29-quick-repro-merged/run.md) | Completion 0.67 in 14 minutes |
 
-The eval model is `nemotron-3.5-lightning:30b` on Ollama, with the settings in `agents/agent.py`.
+The eval model is `nemotron-3.5-lightning:30b` on Ollama, with the settings in `agents/agent.py`. Rerunning the same code changes about 3% of task outcomes, in both directions ([finding 22](../../eval_docs/knowledge-graph-search/findings-log.md#22-the-eval-reproduces-outcomes-not-paths)), so treat a full-run difference inside about 0.02 as noise.
 
 ## All runs
 
@@ -23,16 +23,18 @@ The eval model is `nemotron-3.5-lightning:30b` on Ollama, with the settings in `
 | 2026-11-29 | [model-bakeoff](runs/2026-11-29-model-bakeoff/run.md) | Whole tasks, 45 | four models | `nemotron-3.5-lightning` 0.69, `qwen3.6:35b` 0.62, `qwen3:8b` 0.33; `nemotron-3.5-lightning` chosen |
 | 2026-11-29 | [nemotron-num-batch](runs/2026-11-29-nemotron-num-batch/run.md) | Whole tasks, 45 | `nemotron-3.5-lightning` | Prompt batch 4,096: 1.6 times faster, same outcome on 44 of 45 tasks |
 | 2026-11-29 | [tasks-arm-a-nemotron](runs/2026-11-29-tasks-arm-a-nemotron/run.md) | Whole tasks, 222 | `nemotron-3.5-lightning` | Completion 0.64, +0.27 over `qwen3:8b` (interval +0.21 to +0.33); 60 minutes |
-| 2026-11-29 | [quick-repro-check](runs/2026-11-29-quick-repro-check/run.md) | Retrieval and whole tasks, 45 | `nemotron-3.5-lightning` | Reproduced both baselines exactly; first run of `run_baseline.py` |
+| 2026-11-29 | [quick-repro-check](runs/2026-11-29-quick-repro-check/run.md) | Retrieval and whole tasks, 45 | `nemotron-3.5-lightning` | Same outcome on all 45 tasks and every lookup (30 of 45 task paths); first run of `run_baseline.py` |
+| 2026-11-29 | [arm-a-phase1-base](runs/2026-11-29-arm-a-phase1-base/run.md) | Retrieval and whole tasks, 222 | `nemotron-3.5-lightning` | Merged local build: retrieval identical, completion 0.64 on both builds (interval -0.02 to +0.02); arm B's base |
+| 2026-11-29 | [quick-repro-merged](runs/2026-11-29-quick-repro-merged/run.md) | Retrieval and whole tasks, 45 | `nemotron-3.5-lightning` | Merged local build: same outcome on all 45 tasks, 25 of 45 paths; arm B's quick base |
 
 ## Checking a change
 
-Run the quick check, about 12 minutes. It files itself as a new run folder, with the paired comparison against the current quick baseline in its `run.md`:
+Run the quick check, about 14 minutes. It files itself as a new run folder, with the paired comparison against the current quick baseline in its `run.md`:
 
 ```bash
 uv run python scripts/brain_eval/run_baseline.py --name quick-<change> --arm B --every 5 \
     --skip-load --skip-skills --skip-retrieval \
-    --compare-tasks evaluations/knowledge-graph-search/runs/2026-11-29-nemotron-num-batch/report.json
+    --compare-tasks evaluations/knowledge-graph-search/runs/2026-11-29-quick-repro-merged/tasks.json
 ```
 
 To compare two reports already filed, run `scripts/brain_eval/compare_runs.py <baseline> <candidate>`.

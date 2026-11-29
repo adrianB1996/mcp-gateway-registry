@@ -7,6 +7,7 @@ Today's search (arm A) on the frozen corpus: 22 servers, 167 tools, 22 skills. T
 | | |
 |---|---|
 | Date | 2026-11-28 |
+| Images | Prebuilt upstream `latest`, built 2026-11-24, pulled 2026-11-28: registry `sha256:00163b31bab9`, auth-server `sha256:2fc42049b46a`, mcpgw `sha256:84a3dc43f121` (recorded afterwards from the running stack, which was not re-pulled between runs) |
 | Code | `feat/brain-eval-task-runner` at `0e386a25`, with the harness change that searches servers and tools together (committed in `0e386a25`) |
 | Registry | Prebuilt `latest` images on a local Docker Compose stack, `sentence-transformers` embeddings (`all-MiniLM-L6-v2`) on the CPU |
 | Corpus | `tests/fixtures/brain_eval/corpus.json`, SHA-256 `558f349fc283...`, matches `manifest.json` |

@@ -15,7 +15,7 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `task_runner.py` | Runs an agent on each task, reads the calls each task added to the fake servers' log, and scores them |
 | `run_tasks.py` | The command that runs the eval agent from `agents/agent.py` on every task and writes the whole-task report |
 | `compare_runs.py` | Compares two reports task by task or lookup by lookup, with a paired 95% interval, overall and per slice |
-| `run_baseline.py` | Runs the whole eval in one command: checks the stack, starts the fake servers, runs retrieval and whole tasks, and files a run folder under `evaluations/` with an auto-written `run.md` |
+| `run_baseline.py` | Runs the whole eval in one command: checks the stack, starts the fake servers, runs retrieval, loads the eval model (with retries, since a load sometimes fails) and runs the whole tasks, and files a run folder under `evaluations/` with an auto-written `run.md` |
 
 Results are filed in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), one folder per run, with the current baselines in its index. A change that can move the numbers ships with a filed run and its paired comparison.
 
@@ -55,7 +55,7 @@ With the stack up, the [local-only security overrides](#local-only-security-over
 uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a-nemotron     --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
 ```
 
-It writes `evaluations/knowledge-graph-search/runs/<date>-<name>/` with `retrieval.json`, `tasks.json` and a `run.md` recording the commit (and any uncommitted changes), the command, the model, the Ollama version, the settings, the machine and the results. `--every 5` makes it the 12-minute quick check, `--compare-tasks` and `--compare-retrieval` add a paired comparison against a filed report, and `--skip-load`, `--skip-retrieval` and `--skip-tasks` leave steps out. Write the "What and why" section of `run.md` yourself and add the run to the index.
+It writes `evaluations/knowledge-graph-search/runs/<date>-<name>/` with `retrieval.json`, `tasks.json` and a `run.md` recording the commit (and any uncommitted changes), the command, the model, the Ollama version, the settings, the machine and the results. `--every 5` makes it the 14-minute quick check, `--compare-tasks` and `--compare-retrieval` add a paired comparison against a filed report, and `--skip-load`, `--skip-retrieval` and `--skip-tasks` leave steps out. Write the "What and why" section of `run.md` yourself and add the run to the index.
 
 The sections below run each step by hand.
 

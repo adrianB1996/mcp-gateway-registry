@@ -35,6 +35,7 @@ DEFAULT_MAX_RESULTS: int = 10
 # The search API caps max_results at 50, which bounds the collision ladder.
 COLLISION_MAX_RESULTS: int = 50
 LIFECYCLE_ACTIVE: str = "active"
+HTTP_CONFLICT: int = 409
 # Search request scopes per lookup type. The registry keeps tools inside their
 # server's document and has no standalone tool documents, so asking for "tool"
 # alone matches nothing. Tool lookups ask for servers and tools together, the
@@ -56,6 +57,8 @@ class RegistryClientLike(Protocol):
     def toggle_service(self, service_path: str) -> Any: ...
 
     def register_skill(self, request: Any) -> Any: ...
+
+    def update_skill(self, path: str, request: Any) -> Any: ...
 
     def semantic_search(
         self, query: str, entity_types: list[str] | None = None, max_results: int = 10
@@ -174,6 +177,22 @@ def load_servers(
     return count
 
 
+def _register_or_update_skill(
+    client: RegistryClientLike,
+    name: str,
+    request: Any,
+) -> None:
+    """Register a skill, or update it when the registry says it already exists."""
+    try:
+        client.register_skill(request)
+    except Exception as error:
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        if status != HTTP_CONFLICT:
+            raise
+        logger.info(f"Skill '{name}' already exists; updating it")
+        client.update_skill(name, request)
+
+
 def load_skills(
     client: RegistryClientLike,
     skills: Iterable[CorpusSkill],
@@ -181,7 +200,10 @@ def load_skills(
     request_cls: type,
     credential: str | None,
 ) -> int:
-    """Register every skill as active, by the URL of its SKILL.md.
+    """Register every skill as active, by the URL of its SKILL.md. Re-running is safe.
+
+    A skill that already exists (HTTP 409) is updated instead, which also
+    re-indexes it with the registry's current code.
 
     Raises:
         HarnessError: A skill failed to register. The usual cause is a SKILL.md
@@ -198,7 +220,7 @@ def load_skills(
             auth_credential=credential,
         )
         try:
-            client.register_skill(request)
+            _register_or_update_skill(client, skill.name, request)
         except Exception as error:
             raise HarnessError(
                 f"Registering skill '{skill.name}' failed: {error}. The registry fetches "

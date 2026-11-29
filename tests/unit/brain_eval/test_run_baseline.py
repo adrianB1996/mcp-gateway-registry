@@ -82,6 +82,7 @@ def _metadata(uncommitted=0):
         "uncommitted_changes": uncommitted,
         "machine": "Windows-11, test CPU, 32 GB RAM, GPU: test GPU",
         "ollama_version": "0.40.19",
+        "images": {"registry": "registry:latest, id sha256:00163b31bab9"},
         "settings": {"temperature": 0.0, "prompt batch": 4096},
         "durations": {"tasks": 11.8},
     }
@@ -149,6 +150,7 @@ class TestRenderRunMd:
         assert text.startswith("# 2026-11-29-quick-check\n")
         assert "`feat/x` at `abc1234`" in text
         assert "| Ollama | 0.40.19 |" in text
+        assert "| Image, registry | `registry:latest, id sha256:00163b31bab9` |" in text
         assert "| skill | 33 | 0.94 |" in text
         assert "| All | 3 | 0.67 |" in text
         assert "digest `e6905fffe2e2`" in text
@@ -187,3 +189,64 @@ def test_each_comparison_is_headed_by_its_kind():
 
     assert "### Comparison, retrieval" in text
     assert "### Comparison, tasks" in text
+
+
+def test_service_images_reports_tag_and_short_id(monkeypatch):
+    answers = {
+        ("ps", "-q", "--filter", "label=com.docker.compose.service=registry"): "abc123",
+        (
+            "inspect",
+            "-f",
+            "{{.Config.Image}} {{.Image}}",
+            "abc123",
+        ): "registry:latest sha256:00163b31bab9c74d9ccd",
+    }
+    monkeypatch.setattr(run_baseline, "_docker", lambda *args: answers.get(args, ""))
+
+    images = run_baseline.service_images()
+
+    assert images["registry"] == "registry:latest, id sha256:00163b31bab9"
+    assert images["auth-server"] == "not running"
+
+
+class TestWarmModel:
+    def _fake_post(self, monkeypatch, failures):
+        import httpx
+
+        sent = []
+
+        def post(url, json, timeout):
+            sent.append((url, json))
+            request = httpx.Request("POST", url)
+            if len(sent) <= failures:
+                return httpx.Response(
+                    500, text="llama-server process has terminated", request=request
+                )
+            return httpx.Response(200, json={"response": "OK"}, request=request)
+
+        monkeypatch.setattr(run_baseline.httpx, "post", post)
+        return sent
+
+    def test_loads_the_model_with_the_agents_options_and_one_output_token(self, monkeypatch):
+        sent = self._fake_post(monkeypatch, failures=0)
+
+        attempt = run_baseline.warm_model(
+            "http://ollama", "m", {"num_ctx": 8192, "num_batch": 4096}
+        )
+
+        assert attempt == 1
+        url, body = sent[0]
+        assert url == "http://ollama/api/generate"
+        assert body["model"] == "m"
+        assert body["options"] == {"num_ctx": 8192, "num_batch": 4096, "num_predict": 1}
+
+    def test_retries_when_the_first_load_crashes(self, monkeypatch):
+        self._fake_post(monkeypatch, failures=1)
+
+        assert run_baseline.warm_model("http://ollama", "m", {}) == 2
+
+    def test_gives_up_with_what_to_check(self, monkeypatch):
+        self._fake_post(monkeypatch, failures=run_baseline.WARMUP_ATTEMPTS)
+
+        with pytest.raises(run_baseline.BaselineError, match="ollama ps"):
+            run_baseline.warm_model("http://ollama", "m", {})

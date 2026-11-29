@@ -2,7 +2,7 @@
 
 A plan for a registry that learns from its own use. Every search records the goal, the gateway sees which tools and skills the caller then used, and the next search for a similar goal gets those back as "worked before".
 
-- Status: Phase 0 in progress. The corpus, fake MCP servers, retrieval harness, whole-task runner, metrics and pilot measurement script are in [`scripts/brain_eval/`](../../scripts/brain_eval/README.md), and `agents/agent.py` has an Ollama provider. The retrieval and whole-task baselines have run on a local stack with `qwen3:8b`, and four local models have been compared on a fixed subset of tasks. See [Where Phase 0 stands](#where-phase-0-stands).
+- Status: Phase 0 done; Phase 1 under way. The corpus, fake MCP servers, retrieval harness, whole-task runner, metrics and pilot measurement script are in [`scripts/brain_eval/`](../../scripts/brain_eval/README.md), and `agents/agent.py` has an Ollama provider. Arm A has run on `nemotron-3.5-lightning:30b`, first on upstream's prebuilt images and again on the Phase 1 base built locally from upstream `main`, with the same results. The Phase 1 change is next. See [Where Phase 0 stands](#where-phase-0-stands) and [Phase 1 plan](#phase-1-plan).
 - Phase 0 to 3 run on a local Docker Compose stack with one consumer GPU (the local machine has a 12 GB RTX 4070). No deployment with real users exists yet, so the question of whether people repeat goals waits for the pilot (see Phases).
 - Written against commit `3128817` of this fork of `agentic-community/mcp-gateway-registry`. The work stays in the fork for now.
 - Code references were re-checked on 2026-11-11.
@@ -435,7 +435,7 @@ Each phase's final run repeats on Claude Opus 5.5 (`claude-opus-5-5`). A strong 
 
 ### Where Phase 0 stands
 
-Updated 2026-11-29. Branch `feat/brain-eval-task-runner`. Every run below is filed, with its report and how it was produced, in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), and runs are compared with `scripts/brain_eval/compare_runs.py`. What each run taught us is in [eval_docs/knowledge-graph-search/findings-log.md](../../eval_docs/knowledge-graph-search/findings-log.md).
+Updated 2026-11-29. Phase 0 was built on `feat/brain-eval-task-runner`; Phase 1 continues on `feat/brain-phase1-improved-search`, which merges upstream `main`. Every run below is filed, with its report and how it was produced, in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), and runs are compared with `scripts/brain_eval/compare_runs.py`. What each run taught us is in [eval_docs/knowledge-graph-search/findings-log.md](../../eval_docs/knowledge-graph-search/findings-log.md).
 
 | Piece | State |
 |---|---|
@@ -445,10 +445,11 @@ Updated 2026-11-29. Branch `feat/brain-eval-task-runner`. Every run below is fil
 | Whole-task baseline on `qwen3:8b` | Run on all 222 tasks |
 | Comparison of larger local models | Done on 45 tasks; `nemotron-3.5-lightning:30b` chosen as the eval model |
 | Whole-task baseline on `nemotron-3.5-lightning:30b` | Run on all 222 tasks; this is arm A |
-| One command reproduces the baseline | Done: `scripts/brain_eval/run_baseline.py` runs and files a baseline, and its first run reproduced the filed retrieval and quick-check results exactly |
+| One command reproduces the baseline | Done: `scripts/brain_eval/run_baseline.py` runs and files a baseline. Retrieval reproduces exactly. Task outcomes reproduce closely, not exactly: about 3% change in each direction between runs, so a whole-task difference inside about 0.02 is noise ([finding 22](../../eval_docs/knowledge-graph-search/findings-log.md#22-the-eval-reproduces-outcomes-not-paths)) |
+| Arm A on the Phase 1 base | Done: on the stack built from upstream `main`, retrieval is identical and completion is 0.64, as on the prebuilt images (paired interval -0.02 to +0.02). These runs are arm B's baselines ([finding 21](../../eval_docs/knowledge-graph-search/findings-log.md#21-the-merged-local-build-scores-the-same-as-the-prebuilt-images)) |
 | Claude Opus 5.5 confirmation pass | Not run; needs an Anthropic API key |
 | Scale runs at 1,000 and 10,000 tools | Not run; the padded corpora build and match `manifest.json` |
-| Full test suite | Passes on Linux: 10,846 tests in a Python 3.14 container on the stack's MongoDB network, after converting the Windows checkout's shell scripts to LF; one more needs `curl`, which the test image lacks. On Windows itself about 100 tests fail for platform reasons (`fcntl`, POSIX file modes, `bash`, default encodings), none in code this branch touches |
+| Full test suite | Passes on Linux in a Python 3.14 container on the stack's MongoDB network: 12,864 tests on the merged code, with 3 more failing only when the developer's `.env` sets `AUTH_SERVER_URL` ([finding 18](../../eval_docs/knowledge-graph-search/findings-log.md#18-the-merged-code-passes-the-full-suite-on-linux)). Upstream's test setup does not load on Windows |
 
 Retrieval baseline, arm A, core corpus of 167 tools, skills loaded:
 
@@ -503,7 +504,7 @@ Findings from the first runs, each fixed or worked around in the branch:
 
 - The registry keeps tools inside their server's document, so a search for `tool` alone returns nothing. The harness now searches servers and tools together, as agents do.
 - With the stock agent prompt, `qwen3:8b` answered in prose without searching. The runner uses its own short prompt and records it in the report.
-- The prebuilt images are newer than this branch's compose file and check the SSRF allowlist in the auth server too. The local stack needs a gitignored override for that. It is a security relaxation for local use only, described in the eval README under "Local-only security overrides". Picking up upstream's compose file removes the need for the override file.
+- The prebuilt images are newer than the Phase 0 branch's compose file and check the SSRF allowlist in the auth server too, which needed a gitignored override. It was a security relaxation for local use only. Upstream's compose file passes the setting through, so on the Phase 1 base the override file is retired and only the `.env` value remains, documented in [local-setup-notes.md](../../eval_docs/knowledge-graph-search/local-setup-notes.md#security-overrides).
 - The local machine's GPU has 12 GB, more than the 8 GB this plan assumed, which is what made the larger models worth comparing. Two of them needed Ollama 0.40 or later.
 - A Keycloak access token lives five minutes. The runner now mints a fresh one with the client credentials grant before each task as needed; the full run used seven tokens with no authorization failures.
 
@@ -526,7 +527,7 @@ The change:
 - Add the SKILL.md body, trimmed to the embedding model's input limit, to each skill's vector text.
 - Tool annotations, listed for this phase as #1818, are already in upstream: search copies each tool's MCP hints onto its result (`_attach_tool_annotations`). Nothing is left to do for them.
 
-The work starts from upstream `main`, not from this branch. The arm A baseline ran on upstream's prebuilt images, so a branch from upstream compares like with like, and it picks up upstream's compose file, which makes the local auth-server override unnecessary. Because the change is in registry code, the stack is built locally (`./build_and_run.sh` without `--prebuilt`) for arm B.
+The work starts from upstream `main`, not from this branch. The arm A baseline ran on upstream's prebuilt images, so a branch from upstream compares like with like, and it picks up upstream's compose file, which makes the local auth-server override unnecessary. Because the change is in registry code, the stack is built locally (`./build_and_run.sh` without `--prebuilt`) for arm B. Arm A was re-run on that local build before any change, with the same results as on the prebuilt images, so arm B is compared with that run.
 
 What arm B has to show, each as a paired comparison filed under `evaluations/knowledge-graph-search/`:
 
@@ -536,7 +537,7 @@ What arm B has to show, each as a paired comparison filed under `evaluations/kno
 | Collision cases where the right copy is missing | 19 of 40 | Few or none, since server context now separates the copies |
 | Every other lookup category | see the baseline | No more than 0.03 NDCG@10 lower |
 | The same tests at 1,000 and 10,000 tools | not run yet | Run arm A at scale first, then hold the same targets |
-| Whole-task completion, `nemotron-3.5-lightning` | full run under way | Higher, with the paired interval above zero |
+| Whole-task completion, `nemotron-3.5-lightning` | 0.64 | Higher, with the paired interval above zero and the gain above the 0.02 rerun noise |
 | Search latency and index time at 10,000 tools | not measured | Reported; one vector per tool takes the 10,000-tool corpus from 1,252 entries to about 11,000 |
 
 If arm B leads the agent to the right tools on nine of ten hidden tasks, Phase 2 has no gap to close, as set out below.

@@ -1,6 +1,6 @@
 # Merge request summary (draft)
 
-Kept current as the work goes on; the final merge request description is written from this. Updated 2026-11-29, end of Phase 0.
+Kept current as the work goes on; the final merge request description is written from this. Updated 2026-11-29: Phase 0 done, arm A re-run on the merged Phase 1 base.
 
 ## Title
 
@@ -16,6 +16,7 @@ Builds the evaluation that every later phase of the knowledge-graph search plan 
 - Fake MCP servers that log every call, a retrieval harness, and a whole-task runner that scores each task from the servers' call log.
 - An Ollama provider for the eval agent, with the prompt batch size tuned for models larger than the GPU.
 - Token refresh with the client credentials grant, a quick 45-task check (`--every 5`), a paired comparison tool (`compare_runs.py`), and one command that runs and files a baseline (`run_baseline.py`).
+- A model warm-up with retries before the tasks, and the stack's image ids recorded in every run note.
 - `evaluations/` with every run's report and how it was produced, and `eval_docs/` with the findings.
 
 ## Results
@@ -28,7 +29,8 @@ Arm A, today's search, core corpus:
 | Collision cases where the right copy of a generic tool is missing | 19 of 40 |
 | Whole-task completion, `nemotron-3.5-lightning:30b` | 0.64 (one, two, three tools: 0.84, 0.49, 0.21) |
 | Hidden tasks | 0.53 |
-| Rerun with the same settings | Identical, lookup for lookup and task for task |
+| Same on the stack built from upstream `main` | Retrieval identical; completion 0.64 on both builds (interval -0.02 to +0.02) |
+| Rerun with the same settings | Retrieval identical; about 3% of task outcomes change in each direction, netting to zero |
 
 The eval model was chosen by comparing four local models on the same tasks; `nemotron-3.5-lightning` beat `qwen3:8b` by 0.27 (95% interval 0.21 to 0.33). Full findings: [findings-log.md](findings-log.md).
 
@@ -43,16 +45,16 @@ uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a \
 
 ## Security note
 
-Running the eval locally needs `SSRF_ALLOWED_HOSTS=host.docker.internal`, and on this branch an auth-server override, so the gateway can reach fake servers on the host. Both are local-only, gitignored and documented as such; nothing in this change sets them. See [local-setup-notes.md](local-setup-notes.md#security-overrides).
+Running the eval locally needs `SSRF_ALLOWED_HOSTS=host.docker.internal` in `.env`, so the gateway can reach fake servers on the host. On the older Phase 0 base an auth-server compose override was also needed; upstream compose now passes the setting through, so it is retired. The setting is local-only, gitignored and documented as such; nothing in this change sets it. See [local-setup-notes.md](local-setup-notes.md#security-overrides).
 
 ## Tests
 
-- The 209 unit tests for the eval tooling and the eval agent pass.
-- The full suite passes on Linux (10,846 tests in a Python 3.14 container); one test needs `curl` in the image. On Windows about 100 tests fail for platform reasons unrelated to this change.
+- The 189 unit tests for the eval tooling and the eval agent's Ollama settings pass.
+- On the merged code, the full suite gives 12,864 passed in a Python 3.14 Linux container; 3 more fail only when the developer's `.env` sets `AUTH_SERVER_URL` ([finding 18](findings-log.md#18-the-merged-code-passes-the-full-suite-on-linux)). Upstream's test setup does not load on Windows ([finding 17](findings-log.md#17-upstreams-test-setup-cannot-load-on-windows)).
 
 ## Known limitations and open items
 
 - Scale runs at 1,000 and 10,000 tools are built but not yet run; they will run on the Phase 1 base.
-- The registry image digest is not yet recorded in run notes ([finding 14](findings-log.md#14-the-prebuilt-image-tag-moves-and-its-digest-was-not-recorded)).
+- Why reruns change about 3% of outcomes is not pinned down ([finding 22](findings-log.md#22-the-eval-reproduces-outcomes-not-paths)); the noise level is measured and documented.
 - Wrong destructive tool calls are counted by hand, not reported as a metric ([finding 12](findings-log.md#12-the-agent-sometimes-calls-a-destructive-tool-nobody-asked-for)).
 - The Claude confirmation pass is deferred.

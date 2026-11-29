@@ -7,6 +7,7 @@ Can the eval run faster without changing what it measures? Most of a task's time
 | | |
 |---|---|
 | Date | 2026-11-29 |
+| Images | Prebuilt upstream `latest`, built 2026-11-24, pulled 2026-11-28: registry `sha256:00163b31bab9`, auth-server `sha256:2fc42049b46a`, mcpgw `sha256:84a3dc43f121` (recorded afterwards from the running stack, which was not re-pulled between runs) |
 | Code | `0e386a25` plus `OLLAMA_NUM_BATCH` in `agents/agent.py`, committed with this folder |
 | Model | `nemotron-3.5-lightning:30b`, digest `e6905fffe2e2...`, Ollama 0.40.19, 63% CPU and 37% GPU |
 | Tasks | The same 45 tasks as the [model comparison](../2026-11-29-model-bakeoff/run.md) (`--every 5`) |

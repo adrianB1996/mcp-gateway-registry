@@ -7,6 +7,7 @@ All 222 tasks with today's search and the eval model chosen in the [model compar
 | | |
 |---|---|
 | Date | 2026-11-29 |
+| Images | Prebuilt upstream `latest`, built 2026-11-24, pulled 2026-11-28: registry `sha256:00163b31bab9`, auth-server `sha256:2fc42049b46a`, mcpgw `sha256:84a3dc43f121` (recorded afterwards from the running stack, which was not re-pulled between runs) |
 | Code | `0e386a25` plus the runner changes committed with this folder |
 | Model | `nemotron-3.5-lightning:30b`, digest `e6905fffe2e2...`, Ollama 0.40.19, about 62% CPU and 38% GPU |
 | Settings | Temperature 0, seed 0, 8,192-token context, thinking off, prompt batch 4,096, 240-second task limit, 25-step limit |

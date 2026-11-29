@@ -43,14 +43,16 @@ def _response(tools=(), servers=(), skills=()):
 class FakeClient:
     """Records calls and answers search with a fixed function of the query."""
 
-    def __init__(self, enabled=False, answer=None, fail_skills=False):
+    def __init__(self, enabled=False, answer=None, fail_skills=False, existing_skills=()):
         self.registered = []
         self.toggled = []
         self.skills = []
+        self.updated = []
         self.searches = []
         self._enabled = enabled
         self._answer = answer or (lambda query, types: _response())
         self._fail_skills = fail_skills
+        self._existing_skills = set(existing_skills)
 
     def register_service(self, registration):
         self.registered.append(registration)
@@ -64,7 +66,14 @@ class FakeClient:
     def register_skill(self, request):
         if self._fail_skills:
             raise RuntimeError("SSRF validation failed")
+        if request.name in self._existing_skills:
+            error = RuntimeError("409 Client Error: Conflict")
+            error.response = SimpleNamespace(status_code=409)
+            raise error
         self.skills.append(request)
+
+    def update_skill(self, path, request):
+        self.updated.append((path, request))
 
     def semantic_search(self, query, entity_types=None, max_results=10):
         self.searches.append((query, tuple(entity_types or ()), max_results))
@@ -120,6 +129,18 @@ class TestLoading:
             request.skill_md_url == f"https://example.com/skills/{corpus.skills[0].name}/SKILL.md"
         )
         assert (request.status, request.auth_scheme) == ("active", "bearer")
+
+    def test_updates_a_skill_that_already_exists(self, corpus):
+        name = corpus.skills[0].name
+        client = FakeClient(existing_skills={name})
+
+        count = load_skills(
+            client, corpus.skills[:2], "https://example.com/skills", SkillRegistrationRequest, None
+        )
+
+        assert count == 2
+        assert [path for path, _ in client.updated] == [name]
+        assert [request.name for request in client.skills] == [corpus.skills[1].name]
 
     def test_explains_how_to_fix_a_skill_the_registry_cannot_fetch(self, corpus):
         client = FakeClient(fail_skills=True)

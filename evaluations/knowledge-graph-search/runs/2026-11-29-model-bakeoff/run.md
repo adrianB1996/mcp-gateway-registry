@@ -7,6 +7,7 @@ Which local model should the eval agent use? `qwen3:8b` completed 37% of tasks, 
 | | |
 |---|---|
 | Dates | 2026-11-28 (`qwen3.6:35b`), 2026-11-29 (the rest) |
+| Images | Prebuilt upstream `latest`, built 2026-11-24, pulled 2026-11-28: registry `sha256:00163b31bab9`, auth-server `sha256:2fc42049b46a`, mcpgw `sha256:84a3dc43f121` (recorded afterwards from the running stack, which was not re-pulled between runs) |
 | Code | `0e386a25` plus the runner changes committed with this folder |
 | Tasks | Every fifth task of the corpus, 45 tasks covering all 11 domains: 25 with one expected tool, 12 with two, 8 with three. `qwen3:8b` scores 0.33 on them against 0.37 on all 222 |
 | Settings | Temperature 0, seed 0, 8,192-token context, thinking off, prompt batch 512, 240-second task limit, 25-step limit |

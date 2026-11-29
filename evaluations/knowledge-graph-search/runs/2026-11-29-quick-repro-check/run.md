@@ -6,11 +6,14 @@ The first real run of `run_baseline.py`, and a check that the eval reproduces. I
 
 Both reproduced exactly: every lookup scored the same, and all 45 tasks had the same outcome. At temperature 0 with fixed settings the eval is deterministic on this machine, so a later arm's paired difference reflects the change, not run-to-run noise.
 
+Correction, later the same day: outcomes matched, but only 30 of the 45 tasks made exactly the same calls and searches, and on all 222 tasks about 3% of outcomes change between runs. See [finding 22](../../../../eval_docs/knowledge-graph-search/findings-log.md#22-the-eval-reproduces-outcomes-not-paths).
+
 ## Setup
 
 | | |
 |---|---|
 | Date | 2026-11-29 |
+| Images | Prebuilt upstream `latest`, built 2026-11-24, pulled 2026-11-28: registry `sha256:00163b31bab9`, auth-server `sha256:2fc42049b46a`, mcpgw `sha256:84a3dc43f121` (recorded afterwards from the running stack, which was not re-pulled between runs) |
 | Code | `feat/brain-eval-task-runner` at `0e386a25`, with 17 uncommitted file changes |
 | Corpus | SHA-256 `558f349fc283...` |
 | Ollama | 0.40.19 |

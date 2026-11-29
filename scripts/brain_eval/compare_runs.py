@@ -48,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 TASK_METRICS: tuple[str, ...] = ("completed",)
 RETRIEVAL_METRICS: tuple[str, ...] = ("ndcg", "recall", "reciprocal_rank", "hit_at_1")
+# Report file names inside an evaluations run folder; such a run is named by its folder.
+RUN_REPORT_NAMES: tuple[str, ...] = ("report.json", "retrieval.json", "tasks.json")
 
 
 class CompareError(ValueError):
@@ -255,11 +257,11 @@ def format_comparison(
     return "\n".join(lines)
 
 
-def _label(
+def run_label(
     path: Path,
 ) -> str:
-    """Name a run by its folder for evaluations/.../report.json, else by its file name."""
-    return path.parent.name if path.name == "report.json" else path.stem
+    """Name a run by its folder for a report inside a run folder, else by its file name."""
+    return path.parent.name if path.name in RUN_REPORT_NAMES else path.stem
 
 
 def _parse_args() -> argparse.Namespace:
@@ -289,7 +291,7 @@ def main() -> int:
     try:
         a = json.loads(args.baseline.read_text(encoding="utf-8"))
         b = json.loads(args.candidate.read_text(encoding="utf-8"))
-        result = compare(a, b, args.metric, _label(args.baseline), _label(args.candidate))
+        result = compare(a, b, args.metric, run_label(args.baseline), run_label(args.candidate))
     except (OSError, json.JSONDecodeError, CompareError) as error:
         logger.error(str(error))
         return 1

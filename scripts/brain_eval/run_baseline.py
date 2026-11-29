@@ -2,7 +2,8 @@
 """Run the whole eval in one command and file it under evaluations/.
 
 Checks the stack is ready, starts the fake MCP servers, loads the corpus,
-runs the retrieval lookups and the whole tasks, stops the fake servers, and
+runs the retrieval lookups, loads the eval model (retrying a failed load), runs
+the whole tasks, stops the fake servers, and
 writes a run folder with both reports and a ``run.md`` that records how the
 run was produced: the commit and whether the tree had uncommitted changes, the
 command, the model and its digest, the Ollama version, the settings, the
@@ -48,7 +49,7 @@ _REPO_ROOT = _SCRIPTS_DIR.parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
-from brain_eval.compare_runs import compare, format_comparison  # noqa: E402
+from brain_eval.compare_runs import compare, format_comparison, run_label  # noqa: E402
 from brain_eval.run_tasks import DEFAULT_MODEL, load_eval_agent  # noqa: E402
 
 logging.basicConfig(
@@ -70,8 +71,15 @@ DEFAULT_TASK_TIMEOUT: int = 240
 RETRIEVAL_TIMEOUT_SECONDS: int = 3600
 TASKS_TIMEOUT_SECONDS: int = 12 * 3600
 PROBE_TIMEOUT_SECONDS: float = 5.0
+WARMUP_ATTEMPTS: int = 3
+# Loading a 25 GB model mostly into RAM takes about a minute; allow for a slow disk.
+WARMUP_TIMEOUT_SECONDS: float = 300.0
+WARMUP_PROMPT: str = "Reply with OK."
 GIT_TIMEOUT_SECONDS: int = 10
 GPU_QUERY_TIMEOUT_SECONDS: int = 10
+DOCKER_TIMEOUT_SECONDS: int = 15
+# Compose services whose code a run measures; their image ids go in run.md.
+STACK_SERVICES: tuple[str, ...] = ("registry", "auth-server", "mcpgw-server")
 
 
 class BaselineError(RuntimeError):
@@ -216,6 +224,55 @@ def _ollama_model_digest(
     return None
 
 
+def warm_model(
+    ollama_url: str,
+    model: str,
+    options: dict[str, Any],
+) -> int:
+    """Load the eval model with the agent's options before the first task.
+
+    A cold load of a model larger than the GPU sometimes crashes llama-server on
+    its first request (seen on two runs, status 0xc0000409), which used to cost
+    the first task. A one-token request with the same load options takes that
+    hit here instead, and is retried, so every task starts on a loaded model.
+
+    Args:
+        ollama_url: Ollama's base URL.
+        model: The model the tasks will use.
+        options: Ollama options that decide how the model loads (num_ctx,
+            num_batch); they must match the agent's, or Ollama reloads it.
+
+    Returns:
+        The attempt that succeeded, counting from 1.
+
+    Raises:
+        BaselineError: Every attempt failed.
+    """
+    body = {
+        "model": model,
+        "prompt": WARMUP_PROMPT,
+        "stream": False,
+        "think": False,
+        "options": {**options, "num_predict": 1},
+    }
+    last_error = ""
+    for attempt in range(1, WARMUP_ATTEMPTS + 1):
+        try:
+            response = httpx.post(
+                f"{ollama_url}/api/generate", json=body, timeout=WARMUP_TIMEOUT_SECONDS
+            )
+            response.raise_for_status()
+            logger.info(f"{model} is loaded (warm-up attempt {attempt})")
+            return attempt
+        except httpx.HTTPError as error:
+            last_error = str(error)
+            logger.warning(f"Warm-up attempt {attempt} for {model} failed: {error}")
+    raise BaselineError(
+        f"{model} did not load after {WARMUP_ATTEMPTS} attempts ({last_error}). "
+        f"Check `ollama ps` and the Ollama server log."
+    )
+
+
 def _ollama_version(
     ollama_url: str,
 ) -> str:
@@ -252,6 +309,43 @@ def _gpu() -> str:
     return result.stdout.strip() or "no NVIDIA GPU found"
 
 
+def _docker(
+    *args: str,
+) -> str:
+    """Run a read-only docker command and return its output, or "" on failure."""
+    try:
+        result = subprocess.run(  # nosec B603 B607 - hardcoded command
+            ["docker", *args], capture_output=True, text=True, timeout=DOCKER_TIMEOUT_SECONDS
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def service_images() -> dict[str, str]:
+    """Name the image each core stack service runs, with its image id.
+
+    A tag such as ``latest`` moves, so the id is what pins the registry code a
+    run measured. Locally built images have an id too.
+
+    Returns:
+        Service name to "image tag, id sha256:<first 12>", or "not running".
+    """
+    images = {}
+    for service in STACK_SERVICES:
+        container = _docker("ps", "-q", "--filter", f"label=com.docker.compose.service={service}")
+        container = container.splitlines()[0] if container else ""
+        found = (
+            _docker("inspect", "-f", "{{.Config.Image}} {{.Image}}", container) if container else ""
+        )
+        if not found:
+            images[service] = "not running"
+            continue
+        tag, image_id = found.split(" ", 1)
+        images[service] = f"{tag}, id {image_id[:19]}"
+    return images
+
+
 def _machine() -> str:
     """Describe the machine: OS, CPU, RAM and GPU."""
     import psutil
@@ -276,6 +370,7 @@ def collect_metadata(
         "branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
         "uncommitted_changes": 0 if dirty in ("", "unknown") else len(dirty.splitlines()),
         "machine": _machine(),
+        "images": service_images(),
         "ollama_version": _ollama_version(ollama_url),
         "settings": {
             "temperature": eval_agent.DEFAULT_TEMPERATURE,
@@ -384,6 +479,7 @@ def render_run_md(
         f"| Corpus | SHA-256 `{corpus[:12]}...` |",
         f"| Ollama | {metadata['ollama_version']} |",
         f"| Settings | {settings} |",
+        *[f"| Image, {service} | `{image}` |" for service, image in metadata["images"].items()],
         f"| Machine | {metadata['machine']} |",
         f"| Durations | {durations} |",
         "",
@@ -455,7 +551,7 @@ def _comparisons(
         if baseline is None or report is None:
             continue
         base = json.loads(baseline.read_text(encoding="utf-8"))
-        label = baseline.parent.name if baseline.name == "report.json" else baseline.stem
+        label = run_label(baseline)
         tables.append(format_comparison(compare(base, report, label_a=label, label_b=args.name)))
     return tables
 
@@ -560,6 +656,15 @@ def _run(
             durations["retrieval"] = seconds / 60
             retrieval = json.loads(output.read_text(encoding="utf-8"))
         if not args.skip_tasks:
+            eval_agent = load_eval_agent()
+            warm_model(
+                eval_agent.ollama_base_url(),
+                args.model,
+                {
+                    "num_ctx": eval_agent.OLLAMA_NUM_CTX,
+                    "num_batch": eval_agent.OLLAMA_NUM_BATCH,
+                },
+            )
             output = run_dir / "tasks.json"
             seconds = _run_step(
                 "tasks",

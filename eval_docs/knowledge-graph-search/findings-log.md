@@ -17,9 +17,13 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 | 11 | Arm A whole-task baseline: 0.64, chaining still weak | Decided: Phase 1 goes ahead |
 | 12 | The agent sometimes calls a destructive tool nobody asked for | Open |
 | 13 | The eval is deterministic | Decided: paired tests are sensitive |
-| 14 | The prebuilt image tag moves, and its digest was not recorded | Open |
+| 14 | The prebuilt image tag moves, and its digest was not recorded | Fixed |
 | 15 | The full test suite passes on Linux, not on Windows | Worked around |
 | 16 | Tool annotations (#1818) are already upstream | Decided: dropped from Phase 1 |
+| 17 | Upstream's test setup cannot load on Windows | Worked around |
+| 18 | The merged code passes the full suite on Linux | Decided: merge is clean |
+| 19 | The local build's host frontend step is redundant for Docker | Worked around |
+| 20 | A Windows checkout cannot build the images | Worked around |
 
 ---
 
@@ -125,15 +129,15 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 - **Evidence**: [reproduction check](../../evaluations/knowledge-graph-search/runs/2026-11-29-quick-repro-check/run.md), the first real run of `run_baseline.py`.
 - **So what**: a paired difference between two arms reflects the change, not run-to-run noise, so small runs can detect real effects. It also proves Phase 0's bar: one command reproduces the baseline.
 - **Action**: none.
-- **Status**: decided.
+- **Status**: corrected by [finding 22](#22-the-eval-reproduces-outcomes-not-paths): outcomes reproduce, the paths taken do not, and on all 222 tasks about 3% of outcomes change between runs.
 
 ## 14. The prebuilt image tag moves, and its digest was not recorded
 
 - **Found**: the stack runs upstream's prebuilt `latest` images, and that tag changes as upstream publishes. The arm A runs do not record which image digest they used.
 - **Evidence**: `docker-compose.prebuilt.yml` uses `${REGISTRY_VERSION:-latest}`; the run notes record the code commit of the eval tooling, not of the registry.
 - **So what**: a later arm on a newer image could differ because of upstream changes, not the change under test.
-- **Action**: re-run arm A on the exact upstream build Phase 1 starts from, and have `run_baseline.py` record the registry and auth-server image digests.
-- **Status**: open.
+- **Action**: `run_baseline.py` now records the image and image id of the `registry`, `auth-server` and `mcpgw-server` containers in every run.md. The earlier runs all used the same images, built upstream on 2026-11-24 and pulled on 2026-11-28 (the registry container was created at 07:53:09 and never replaced); their ids were added to each run note afterwards. Those images predate upstream `main` at `1a09d6d7` by four days, so arm A is re-run on the Phase 1 base build.
+- **Status**: fixed.
 
 ## 15. The full test suite passes on Linux, not on Windows
 
@@ -150,3 +154,59 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 - **So what**: one less item for Phase 1.
 - **Action**: removed from the Phase 1 plan.
 - **Status**: decided.
+
+## 17. Upstream's test setup cannot load on Windows
+
+- **Found**: after merging upstream `main` (`1a09d6d7`) for Phase 1, no test loads on Windows. A new validator requires `APP_LOG_DIR` to start with `/`, and `tests/conftest.py` sets it from `tempfile.mkdtemp()`, which is a `C:\` path on Windows.
+- **Evidence**: `registry/core/config.py` (`if not v.startswith("/")`), `tests/conftest.py` (`_TEST_APP_LOG_DIR`).
+- **So what**: tests on a Windows host need the Linux container. The registry itself runs in Linux containers and is unaffected.
+- **Action**: run tests in Docker as described in [local-setup-notes.md](local-setup-notes.md#running-the-full-test-suite-on-windows). Not fixed here, since it is upstream code outside the Phase 1 change; worth reporting upstream.
+- **Status**: worked around.
+
+## 18. The merged code passes the full suite on Linux
+
+- **Found**: after merging upstream `main` (`1a09d6d7`, 184 commits) into the Phase 1 branch, the full suite in the Linux container gave 12,864 passed and 3 failed. The three, in `tests/unit/test_virtual_server_nginx.py`, expect the proxy target `localhost:8888` and got the stack's `AUTH_SERVER_URL` from the worktree's `.env`. Without `.env`, all 75 tests in that file pass.
+- **Evidence**: runs on 2026-11-29. The merge had no conflicts; `uv.lock` checks clean against its own `exclude-newer` cutoff.
+- **So what**: the merge breaks nothing. Some upstream tests read the developer's `.env`, so a stack's settings can fail them.
+- **Action**: run the suite without `.env` when checking a branch.
+- **Status**: decided.
+
+## 19. The local build's host frontend step is redundant for Docker
+
+- **Found**: `./build_and_run.sh` without `--prebuilt` builds the React frontend on the host before building images. On this machine it failed: Vite 8 needs Node 20.19 or later (the host has 20.13), and npm did not install the Windows `rolldown` binary.
+- **Evidence**: `build_and_run.sh` (frontend block before the image build); `docker/Dockerfile.registry` builds the frontend in its own `node:26` stage and copies only `/app/frontend/build` into the image.
+- **So what**: the host build only matters outside Docker. Upgrading Node on the host was not needed.
+- **Action**: the local script copy skips the host frontend step; documented in [local-setup-notes.md](local-setup-notes.md#windows-and-docker-desktop).
+- **Status**: worked around.
+
+## 20. A Windows checkout cannot build the images
+
+- **Found**: with `core.autocrlf=true`, every file is checked out with CRLF. The image builds read the `exclude-newer` cutoff from `uv.lock` with `awk`, got `2026-11-16T20:52:02Z"` followed by a carriage return, and `uv` refused it, so the local build failed. Shell entrypoints copied into images would break the same way.
+- **Evidence**: build log, 2026-11-29 (`error: invalid value '2026-11-16T20:52:02Z"' for '--exclude-newer'`).
+- **So what**: building the stack from a Windows checkout fails without line-ending care. Upstream's prebuilt images are built on Linux, so they never hit it.
+- **Action**: the worktree's 2,343 unmodified files were checked out again with LF (`git -c core.autocrlf=false checkout`), without changing git's settings. A lasting fix is a repository-wide `.gitattributes` rule such as `* text=auto eol=lf`, worth proposing upstream. Until then, a Windows machine that builds locally needs `core.autocrlf=false` for its checkout.
+- **Status**: worked around.
+
+## 21. The merged local build scores the same as the prebuilt images
+
+- **Found**: arm A on the stack built locally from upstream `main` merged into this branch matched arm A on the prebuilt images: retrieval was identical on all 196 lookups, and whole-task completion was 0.640 on both (paired difference +0.000, interval -0.022 to +0.022, three tasks better and three worse).
+- **Evidence**: [arm-a-phase1-base](../../evaluations/knowledge-graph-search/runs/2026-11-29-arm-a-phase1-base/run.md) against [tasks-arm-a-nemotron](../../evaluations/knowledge-graph-search/runs/2026-11-29-tasks-arm-a-nemotron/run.md) and [retrieval-arm-a-core](../../evaluations/knowledge-graph-search/runs/2026-11-28-retrieval-arm-a-core/run.md).
+- **So what**: the upstream changes since the prebuilt images (tool annotations, MCP Apps fields, newer langchain-core and langgraph) do not move the baseline. It is also an A/A test of the method: with nothing changed in search, the paired interval contains zero, as it should.
+- **Action**: arm B is compared with this run (full) and [quick-repro-merged](../../evaluations/knowledge-graph-search/runs/2026-11-29-quick-repro-merged/run.md) (quick), built from the same code.
+- **Status**: decided.
+
+## 22. The eval reproduces outcomes, not paths
+
+- **Found**: at temperature 0 with a fixed seed, reruns do not repeat the agent's exact calls and searches. On the prebuilt images, the repro check matched 30 of 45 task paths; on the merged build, the quick check matched 25 of 45 against the prebuilt run and the full run 133 of 222. Outcomes were steadier: 45 of 45 matched in both quick checks, and 216 of 222 in the full run. Of the full run's 89 changed paths, 53 differed at the first step, before the agent had seen any registry response, so the variation is in the model server, not the registry. The tool schemas the agent sends were checked and are byte-identical across the two langchain-core versions.
+- **Evidence**: per-task comparison of `called` and `searches` in the run folders above; [quick-repro-check](../../evaluations/knowledge-graph-search/runs/2026-11-29-quick-repro-check/run.md), [quick-repro-merged](../../evaluations/knowledge-graph-search/runs/2026-11-29-quick-repro-merged/run.md), [arm-a-phase1-base](../../evaluations/knowledge-graph-search/runs/2026-11-29-arm-a-phase1-base/run.md).
+- **So what**: run-to-run noise is small but not zero: about 3% of task outcomes change in each direction, which nets to about zero. The cause is likely floating-point differences in llama.cpp with the model split across CPU and GPU (thread scheduling, or reuse of the cached prompt prefix after a different previous task); it was not pinned down. Finding 13 claimed full determinism from outcomes alone, which was too strong.
+- **Action**: the evaluations index now says to treat a full-run difference inside about 0.02 as noise. A per-task flip between arms is evidence only when the totals move beyond that.
+- **Status**: open (cause not confirmed); the noise level is measured.
+
+## 23. llama-server sometimes fails to load the model
+
+- **Found**: the first task of both runs on the merged build failed with "llama-server process has terminated: exit status 0xc0000409". Ollama's server log shows the load failing in llama.cpp's own warm-up, with "CUDA error: shared object initialization failed" in `ggml_cuda_kernel_can_use_pdl`, four times that day. Two deliberate cold loads, one with a 3,770-token prompt, loaded fine, so it is intermittent rather than tied to the prompt size.
+- **Evidence**: `%LOCALAPPDATA%\Ollama\server.log`, 2026-11-29 at 12:51, 12:54, 16:53 and 20:44 UTC; `fin-close-month-1` in [arm-a-phase1-base](../../evaluations/knowledge-graph-search/runs/2026-11-29-arm-a-phase1-base/run.md) and [quick-repro-merged](../../evaluations/knowledge-graph-search/runs/2026-11-29-quick-repro-merged/run.md).
+- **So what**: a failed load cost the first task of a run, which marks it failed whatever the arm, and could make a comparison look worse by one task.
+- **Action**: `run_baseline.py` now loads the model with the agent's options (context and batch size) before the tasks, retrying up to three times, so a failed load happens there instead. Both runs above failed that task the same way, so their comparison with each other is unaffected.
+- **Status**: worked around (the CUDA failure is in Ollama's bundled llama.cpp, not this repository).

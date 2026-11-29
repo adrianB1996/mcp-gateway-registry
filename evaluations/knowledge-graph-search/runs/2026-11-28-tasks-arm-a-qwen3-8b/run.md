@@ -7,6 +7,7 @@ All 222 tasks with today's search and the first eval model, `qwen3:8b`. Supersed
 | | |
 |---|---|
 | Date | 2026-11-28 |
+| Images | Prebuilt upstream `latest`, built 2026-11-24, pulled 2026-11-28: registry `sha256:00163b31bab9`, auth-server `sha256:2fc42049b46a`, mcpgw `sha256:84a3dc43f121` (recorded afterwards from the running stack, which was not re-pulled between runs) |
 | Code | `0e386a25` plus the token refresh in `run_tasks.py`, committed with this folder |
 | Model | `qwen3:8b`, digest `500a1f067a9f...`, Ollama 0.32.4, all on the GPU |
 | Settings | Temperature 0, seed 0, 8,192-token context, thinking off, Ollama's default prompt batch of 512, 120-second task limit, 25-step limit |
