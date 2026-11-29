@@ -36,6 +36,7 @@ DEFAULT_MAX_RESULTS: int = 10
 COLLISION_MAX_RESULTS: int = 50
 LIFECYCLE_ACTIVE: str = "active"
 HTTP_CONFLICT: int = 409
+HTTP_NOT_FOUND: int = 404
 # Search request scopes per lookup type. The registry keeps tools inside their
 # server's document and has no standalone tool documents, so asking for "tool"
 # alone matches nothing. Tool lookups ask for servers and tools together, the
@@ -59,6 +60,8 @@ class RegistryClientLike(Protocol):
     def register_skill(self, request: Any) -> Any: ...
 
     def update_skill(self, path: str, request: Any) -> Any: ...
+
+    def remove_service(self, service_path: str) -> Any: ...
 
     def semantic_search(
         self, query: str, entity_types: list[str] | None = None, max_results: int = 10
@@ -174,6 +177,36 @@ def load_servers(
         count += 1
         if count % 100 == 0:
             logger.info(f"Registered {count} servers")
+    return count
+
+
+def remove_padding_servers(
+    client: RegistryClientLike,
+    servers: Iterable[CorpusServer],
+) -> int:
+    """Remove a padded corpus's filler servers from the registry.
+
+    A scale run registers hundreds of filler servers. Left in place, they would
+    change every later core-corpus run, so they are removed when the run ends.
+    Servers that are already gone are skipped, so re-running is safe.
+
+    Returns:
+        The number of servers removed.
+    """
+    count = 0
+    for server in servers:
+        if not server.padding:
+            continue
+        try:
+            client.remove_service(f"/{server.name}")
+        except Exception as error:
+            status = getattr(getattr(error, "response", None), "status_code", None)
+            if status != HTTP_NOT_FOUND:
+                raise
+            continue
+        count += 1
+        if count % 100 == 0:
+            logger.info(f"Removed {count} filler servers")
     return count
 
 

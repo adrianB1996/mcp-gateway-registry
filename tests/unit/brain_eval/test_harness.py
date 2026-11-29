@@ -13,6 +13,7 @@ from brain_eval.harness import (
     load_servers,
     load_skills,
     registration_for,
+    remove_padding_servers,
     result_ids,
     run_lookup,
 )
@@ -49,6 +50,8 @@ class FakeClient:
         self.skills = []
         self.updated = []
         self.searches = []
+        self.removed = []
+        self.missing = set()
         self._enabled = enabled
         self._answer = answer or (lambda query, types: _response())
         self._fail_skills = fail_skills
@@ -74,6 +77,13 @@ class FakeClient:
 
     def update_skill(self, path, request):
         self.updated.append((path, request))
+
+    def remove_service(self, path):
+        if path in self.missing:
+            error = RuntimeError("404 Client Error: Not Found")
+            error.response = SimpleNamespace(status_code=404)
+            raise error
+        self.removed.append(path)
 
     def semantic_search(self, query, entity_types=None, max_results=10):
         self.searches.append((query, tuple(entity_types or ()), max_results))
@@ -149,6 +159,53 @@ class TestLoading:
             load_skills(
                 client, corpus.skills[:1], "http://localhost/skills", SkillRegistrationRequest, None
             )
+
+
+class TestRemovePadding:
+    def test_removes_only_filler_servers_and_skips_ones_already_gone(self, corpus):
+        template = corpus.servers[0]
+        filler = [
+            template.model_copy(update={"padding": True, "name": f"pad-{i}"}) for i in range(3)
+        ]
+        client = FakeClient()
+        client.missing = {"/pad-1"}
+
+        count = remove_padding_servers(client, [*corpus.servers[:2], *filler])
+
+        assert count == 2
+        assert client.removed == ["/pad-0", "/pad-2"]
+
+    def test_other_errors_are_raised(self, corpus):
+        filler = corpus.servers[0].model_copy(update={"padding": True})
+
+        class Broken(FakeClient):
+            def remove_service(self, path):
+                raise RuntimeError("500 Server Error")
+
+        with pytest.raises(RuntimeError, match="500"):
+            remove_padding_servers(Broken(), [filler])
+
+
+class TestRefreshingClient:
+    def test_refreshes_the_token_before_each_call(self):
+        class Source:
+            def __init__(self):
+                self.calls = 0
+
+            def token(self, min_seconds):
+                self.calls += 1
+                return f"token-{self.calls}"
+
+        inner = SimpleNamespace(_token="old", url="http://registry")
+        seen = []
+        inner.get_server = lambda path: seen.append((path, inner._token))
+        client = run_retrieval.RefreshingClient(inner, Source())
+
+        client.get_server("/a")
+        client.get_server("/b")
+
+        assert seen == [("/a", "token-1"), ("/b", "token-2")]
+        assert client.url == "http://registry"
 
 
 class TestResultIds:

@@ -16,6 +16,7 @@ Builds the evaluation that every later phase of the knowledge-graph search plan 
 - Fake MCP servers that log every call, a retrieval harness, and a whole-task runner that scores each task from the servers' call log.
 - An Ollama provider for the eval agent, with the prompt batch size tuned for models larger than the GPU.
 - Token refresh with the client credentials grant, a quick 45-task check (`--every 5`), a paired comparison tool (`compare_runs.py`), and one command that runs and files a baseline (`run_baseline.py`).
+- Scale runs from the same command (`--corpus`), with the filler servers removed afterwards and the token refreshed while they load.
 - A model warm-up with retries before the tasks, and the stack's image ids recorded in every run note.
 - `evaluations/` with every run's report and how it was produced, and `eval_docs/` with the findings.
 
@@ -30,6 +31,7 @@ Arm A, today's search, core corpus:
 | Whole-task completion, `nemotron-3.5-lightning:30b` | 0.64 (one, two, three tools: 0.84, 0.49, 0.21) |
 | Hidden tasks | 0.53 |
 | Same on the stack built from upstream `main` | Retrieval identical; completion 0.64 on both builds (interval -0.02 to +0.02) |
+| At 1,000 and 10,000 tools | Only tool capability drops (NDCG@10 0.68 to 0.64 and 0.61); the quick check is unchanged at 10,000 |
 | Rerun with the same settings | Retrieval identical; about 3% of task outcomes change in each direction, netting to zero |
 
 The eval model was chosen by comparing four local models on the same tasks; `nemotron-3.5-lightning` beat `qwen3:8b` by 0.27 (95% interval 0.21 to 0.33). Full findings: [findings-log.md](findings-log.md).
@@ -54,7 +56,8 @@ Running the eval locally needs `SSRF_ALLOWED_HOSTS=host.docker.internal` in `.en
 
 ## Known limitations and open items
 
-- Scale runs at 1,000 and 10,000 tools are built but not yet run; they will run on the Phase 1 base.
+- The scale corpora pad with off-topic servers, so they test noise and generic name collisions, not same-domain near-duplicates ([finding 24](findings-log.md#24-scale-barely-hurts-todays-search-on-this-corpus)).
+- Search latency at 10,000 tools is not yet reported separately from loading time.
 - Why reruns change about 3% of outcomes is not pinned down ([finding 22](findings-log.md#22-the-eval-reproduces-outcomes-not-paths)); the noise level is measured and documented.
 - Wrong destructive tool calls are counted by hand, not reported as a metric ([finding 12](findings-log.md#12-the-agent-sometimes-calls-a-destructive-tool-nobody-asked-for)).
 - The Claude confirmation pass is deferred.

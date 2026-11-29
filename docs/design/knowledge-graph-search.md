@@ -448,7 +448,7 @@ Updated 2026-11-29. Phase 0 was built on `feat/brain-eval-task-runner`; Phase 1 
 | One command reproduces the baseline | Done: `scripts/brain_eval/run_baseline.py` runs and files a baseline. Retrieval reproduces exactly. Task outcomes reproduce closely, not exactly: about 3% change in each direction between runs, so a whole-task difference inside about 0.02 is noise ([finding 22](../../eval_docs/knowledge-graph-search/findings-log.md#22-the-eval-reproduces-outcomes-not-paths)) |
 | Arm A on the Phase 1 base | Done: on the stack built from upstream `main`, retrieval is identical and completion is 0.64, as on the prebuilt images (paired interval -0.02 to +0.02). These runs are arm B's baselines ([finding 21](../../eval_docs/knowledge-graph-search/findings-log.md#21-the-merged-local-build-scores-the-same-as-the-prebuilt-images)) |
 | Claude Opus 5.5 confirmation pass | Not run; needs an Anthropic API key |
-| Scale runs at 1,000 and 10,000 tools | Not run; the padded corpora build and match `manifest.json` |
+| Scale runs at 1,000 and 10,000 tools | Done on the Phase 1 base: only tool capability moves (NDCG@10 0.68, 0.64, 0.61), and the 45-task quick check is unchanged at 10,000 tools. The filler servers are off-topic, so this tests noise and generic name collisions, not same-domain near-duplicates ([finding 24](../../eval_docs/knowledge-graph-search/findings-log.md#24-scale-barely-hurts-todays-search-on-this-corpus)) |
 | Full test suite | Passes on Linux in a Python 3.14 container on the stack's MongoDB network: 12,864 tests on the merged code, with 3 more failing only when the developer's `.env` sets `AUTH_SERVER_URL` ([finding 18](../../eval_docs/knowledge-graph-search/findings-log.md#18-the-merged-code-passes-the-full-suite-on-linux)). Upstream's test setup does not load on Windows |
 
 Retrieval baseline, arm A, core corpus of 167 tools, skills loaded:
@@ -536,7 +536,7 @@ What arm B has to show, each as a paired comparison filed under `evaluations/kno
 | Tool capability top-1, core corpus | 0.33 | Clearly higher, with the paired interval above zero |
 | Collision cases where the right copy is missing | 19 of 40 | Few or none, since server context now separates the copies |
 | Every other lookup category | see the baseline | No more than 0.03 NDCG@10 lower |
-| The same tests at 1,000 and 10,000 tools | not run yet | Run arm A at scale first, then hold the same targets |
+| The same tests at 1,000 and 10,000 tools | Tool capability NDCG@10 0.64 and 0.61, top-1 0.33; ladder 0.47 at level 25, 0.45 to 0.47 at 50 | The same targets, and no larger drop from core to scale than arm A shows |
 | Whole-task completion, `nemotron-3.5-lightning` | 0.64 | Higher, with the paired interval above zero and the gain above the 0.02 rerun noise |
 | Search latency and index time at 10,000 tools | not measured | Reported; one vector per tool takes the 10,000-tool corpus from 1,252 entries to about 11,000 |
 

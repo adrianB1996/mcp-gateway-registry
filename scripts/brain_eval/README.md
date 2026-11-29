@@ -52,10 +52,19 @@ To undo them, delete `docker-compose.override.yml`, empty `SSRF_ALLOWED_HOSTS` i
 With the stack up, the [local-only security overrides](#local-only-security-overrides) applied, `.oauth-tokens/admin-bot.json` created and the eval model pulled, one command runs and files a baseline. It starts its own fake servers, so stop any you started by hand:
 
 ```bash
-uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a-nemotron     --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
+uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a-nemotron \n    --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
 ```
 
 It writes `evaluations/knowledge-graph-search/runs/<date>-<name>/` with `retrieval.json`, `tasks.json` and a `run.md` recording the commit (and any uncommitted changes), the command, the model, the Ollama version, the settings, the machine and the results. `--every 5` makes it the 14-minute quick check, `--compare-tasks` and `--compare-retrieval` add a paired comparison against a filed report, and `--skip-load`, `--skip-retrieval` and `--skip-tasks` leave steps out. Write the "What and why" section of `run.md` yourself and add the run to the index.
+
+For a scale run, build the padded corpora and pass one with `--corpus`. The fake servers then serve its filler servers too, and the filler servers are removed from the registry when the run ends, so later core runs are unaffected (`--keep-padding` leaves them in place). Registering about 1,200 filler servers outlasts a Keycloak token, so the retrieval step refreshes its token as it goes:
+
+```bash
+uv run python scripts/brain_eval/build_corpus.py --scale 1000 --scale 10000 --padded-dir /tmp/brain-eval
+uv run python scripts/brain_eval/run_baseline.py --name scale-10000-arm-a --every 5     --corpus /tmp/brain-eval/corpus_10000.json     --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
+```
+
+If a run stops before its clean-up, remove the filler servers with `run_retrieval.py --remove-padding --corpus <file>`.
 
 The sections below run each step by hand.
 

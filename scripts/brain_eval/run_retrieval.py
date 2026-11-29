@@ -24,6 +24,10 @@ Usage:
     uv run python scripts/brain_eval/run_retrieval.py --arm A --skip-skills \\
         --corpus /tmp/brain-eval/corpus_1000.json --output baseline-1000.json
 
+    # Remove the 1,000-tool corpus's filler servers afterwards
+    uv run python scripts/brain_eval/run_retrieval.py --remove-padding \
+        --corpus /tmp/brain-eval/corpus_1000.json
+
     # Search again without re-registering anything
     uv run python scripts/brain_eval/run_retrieval.py --arm A --skip-load --skip-skills
 """
@@ -36,6 +40,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _SCRIPTS_DIR.parent
@@ -54,6 +59,7 @@ from brain_eval.harness import (  # noqa: E402
     RetrievalReport,
     load_servers,
     load_skills,
+    remove_padding_servers,
     run_retrieval,
 )
 
@@ -70,6 +76,8 @@ DEFAULT_REGISTRY_URL: str = "http://localhost"
 # The registry runs in Docker and reaches the fake servers on the host.
 DEFAULT_FAKE_BASE_URL: str = "http://host.docker.internal:9100"
 DEFAULT_TOKEN_FILE: Path = _REPO_ROOT / ".token"
+# Mint a new token when the current one has less than this left.
+TOKEN_MARGIN_SECONDS: int = 30
 
 
 def read_token(
@@ -122,13 +130,60 @@ def corpus_hash(
     return digest, None
 
 
-def _token(
+class RefreshingClient:
+    """Pass every call through to a RegistryClient, refreshing its token first.
+
+    Loading a padded corpus makes thousands of calls and outlasts a five-minute
+    Keycloak token. The source mints a new token only when the current one has
+    less than TOKEN_MARGIN_SECONDS left, so most calls reuse it.
+    """
+
+    def __init__(
+        self,
+        client: Any,
+        source: TokenSource,
+    ) -> None:
+        self._client = client
+        self._source = source
+
+    def __getattr__(
+        self,
+        name: str,
+    ) -> Any:
+        attribute = getattr(self._client, name)
+        if not callable(attribute):
+            return attribute
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            # RegistryClient reads the token from _token for every request.
+            self._client._token = self._source.token(min_seconds=TOKEN_MARGIN_SECONDS)
+            return attribute(*args, **kwargs)
+
+        return call
+
+
+def _client(
     args: argparse.Namespace,
-) -> str:
-    """Mint a token from client credentials, or read the token file."""
+) -> Any:
+    """Return a registry client: refreshing with client credentials, else from the token file."""
+    from api.registry_client import RegistryClient
+
     if args.client_credentials is None:
-        return read_token(args.token_file)
-    return TokenSource(load_client_credentials(args.client_credentials)).token(min_seconds=0)
+        return RegistryClient(args.registry_url, read_token(args.token_file))
+    source = TokenSource(load_client_credentials(args.client_credentials))
+    client = RegistryClient(args.registry_url, source.token(min_seconds=TOKEN_MARGIN_SECONDS))
+    return RefreshingClient(client, source)
+
+
+def _remove_padding(
+    args: argparse.Namespace,
+) -> int:
+    """Remove the corpus's filler servers from the registry; return the exit code."""
+    corpus = load_corpus(args.corpus)
+    started = time.perf_counter()
+    count = remove_padding_servers(_client(args), corpus.servers)
+    logger.info(f"Removed {count} filler servers in {time.perf_counter() - started:.1f}s")
+    return 0
 
 
 def _parse_args() -> argparse.Namespace:
@@ -187,6 +242,11 @@ def _parse_args() -> argparse.Namespace:
         "--skip-load", action="store_true", help="Search only; the corpus is already loaded"
     )
     parser.add_argument(
+        "--remove-padding",
+        action="store_true",
+        help="Remove the corpus's filler servers from the registry and exit (after a scale run)",
+    )
+    parser.add_argument(
         "--max-results",
         type=int,
         default=DEFAULT_MAX_RESULTS,
@@ -237,6 +297,12 @@ def main() -> int:
     args = _parse_args()
     if args.debug:
         logging.getLogger().setLevel(logging.DEBUG)
+    if args.remove_padding:
+        try:
+            return _remove_padding(args)
+        except (HarnessError, FileNotFoundError) as error:
+            logger.error(str(error))
+            return 1
     if not args.skip_skills and not args.skip_load and not args.skill_base_url:
         logger.error(
             f"Skills need --skill-base-url (or ${SKILL_BASE_URL_ENV}); pass --skip-skills to run without them"
@@ -253,9 +319,7 @@ def main() -> int:
             logger.warning(
                 f"{args.corpus} matches no entry in {MANIFEST_FILE}; results will not be comparable"
             )
-        from api.registry_client import RegistryClient
-
-        client = RegistryClient(args.registry_url, _token(args))
+        client = _client(args)
         skills_loaded = (not args.skip_skills) if args.skip_load else _load(client, args, corpus)
         report = run_retrieval(
             client, corpus, args.arm, args.registry_url, digest, skills_loaded, args.max_results

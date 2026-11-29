@@ -49,7 +49,10 @@ _REPO_ROOT = _SCRIPTS_DIR.parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+from brain_eval.build_corpus import CORPUS_FILE, MANIFEST_FILE  # noqa: E402
 from brain_eval.compare_runs import compare, format_comparison, run_label  # noqa: E402
+from brain_eval.fake_servers import load_corpus  # noqa: E402
+from brain_eval.run_retrieval import corpus_hash  # noqa: E402
 from brain_eval.run_tasks import DEFAULT_MODEL, load_eval_agent  # noqa: E402
 
 logging.basicConfig(
@@ -69,6 +72,8 @@ FAKE_PROBE_SERVER: str = "ledgerline"
 FAKE_START_SECONDS: int = 90
 DEFAULT_TASK_TIMEOUT: int = 240
 RETRIEVAL_TIMEOUT_SECONDS: int = 3600
+# Removing about 1,200 filler servers after a 10,000-tool run.
+REMOVE_PADDING_TIMEOUT_SECONDS: int = 3600
 TASKS_TIMEOUT_SECONDS: int = 12 * 3600
 PROBE_TIMEOUT_SECONDS: float = 5.0
 WARMUP_ATTEMPTS: int = 3
@@ -167,6 +172,8 @@ def _start_fake_servers(
     call_log: Path,
     allowed_host: str,
     log_path: Path,
+    corpus: Path,
+    include_padding: bool,
 ) -> subprocess.Popen:
     """Start the fake MCP servers and wait until they answer.
 
@@ -179,7 +186,11 @@ def _start_fake_servers(
         str(call_log),
         "--allowed-host",
         allowed_host,
+        "--corpus",
+        str(corpus),
     ]
+    if include_padding:
+        command.append("--include-padding")
     log = log_path.open("w", encoding="utf-8")
     process = subprocess.Popen(  # nosec B603 - hardcoded internal script path and flags
         command, stdout=log, stderr=subprocess.STDOUT, cwd=_REPO_ROOT
@@ -355,6 +366,23 @@ def _machine() -> str:
     return f"{platform.platform()}, {cpu}, {ram_gb:.0f} GB RAM, GPU: {_gpu()}"
 
 
+def corpus_label(
+    path: Path,
+) -> str:
+    """Name a corpus by its manifest entry: "core", "1000 tools", or "not in the manifest"."""
+    _, entry = corpus_hash(path, MANIFEST_FILE)
+    if entry is None:
+        return "not in the manifest"
+    return entry if entry == "core" else f"{entry} tools"
+
+
+def has_padding(
+    path: Path,
+) -> bool:
+    """Return True if the corpus has filler servers, as the padded scale corpora do."""
+    return any(server.padding for server in load_corpus(path).servers)
+
+
 def collect_metadata(
     args: argparse.Namespace,
     command: list[str],
@@ -371,6 +399,7 @@ def collect_metadata(
         "uncommitted_changes": 0 if dirty in ("", "unknown") else len(dirty.splitlines()),
         "machine": _machine(),
         "images": service_images(),
+        "corpus": corpus_label(args.corpus),
         "ollama_version": _ollama_version(ollama_url),
         "settings": {
             "temperature": eval_agent.DEFAULT_TEMPERATURE,
@@ -476,7 +505,7 @@ def render_run_md(
         "|---|---|",
         f"| Date | {metadata['date']} |",
         f"| Code | {code} |",
-        f"| Corpus | SHA-256 `{corpus[:12]}...` |",
+        f"| Corpus | {metadata.get('corpus', 'core')}, SHA-256 `{corpus[:12]}...` |",
         f"| Ollama | {metadata['ollama_version']} |",
         f"| Settings | {settings} |",
         *[f"| Image, {service} | `{image}` |" for service, image in metadata["images"].items()],
@@ -511,6 +540,7 @@ def _retrieval_command(
         "--registry-url", args.registry_url,
         "--client-credentials", str(args.client_credentials),
         "--fake-base-url", args.fake_base_url,
+        "--corpus", str(args.corpus),
         "--output", str(output),
     ]  # fmt: skip
     if args.skip_load:
@@ -520,6 +550,42 @@ def _retrieval_command(
     elif args.skill_base_url:
         command += ["--skill-base-url", args.skill_base_url]
     return command
+
+
+def _remove_padding_command(
+    args: argparse.Namespace,
+) -> list[str]:
+    return [
+        *_python_script("run_retrieval.py"),
+        "--remove-padding",
+        "--registry-url", args.registry_url,
+        "--client-credentials", str(args.client_credentials),
+        "--corpus", str(args.corpus),
+    ]  # fmt: skip
+
+
+def _remove_padding(
+    args: argparse.Namespace,
+    work: Path,
+) -> None:
+    """Remove a scale corpus's filler servers so later core runs see only the core.
+
+    A failure is logged with the command to finish the job by hand, not raised,
+    so it never hides the run's own result or error.
+    """
+    command = _remove_padding_command(args)
+    try:
+        _run_step(
+            "remove filler servers",
+            command,
+            REMOVE_PADDING_TIMEOUT_SECONDS,
+            work / "remove_padding.log",
+        )
+    except BaselineError as error:
+        logger.error(
+            f"{error}. The registry still holds filler servers; remove them with: "
+            f"{shlex.join(['uv', 'run', 'python', *command])}"
+        )
 
 
 def _tasks_command(
@@ -536,6 +602,7 @@ def _tasks_command(
         "--every", str(args.every),
         "--timeout", str(args.timeout),
         "--call-log", str(call_log),
+        "--corpus", str(args.corpus),
         "--output", str(output),
     ]  # fmt: skip
 
@@ -588,6 +655,18 @@ def _parse_args() -> argparse.Namespace:
         default=os.environ.get("BRAIN_EVAL_SKILL_BASE_URL"),
         help="Public URL of tests/fixtures/brain_eval/skills (default: $BRAIN_EVAL_SKILL_BASE_URL)",
     )
+    parser.add_argument(
+        "--corpus",
+        type=Path,
+        default=CORPUS_FILE,
+        help="Corpus file (default: the core corpus). A padded scale corpus from "
+        "build_corpus.py --scale also serves its filler servers and removes them at the end",
+    )
+    parser.add_argument(
+        "--keep-padding",
+        action="store_true",
+        help="Leave a scale corpus's filler servers registered after the run",
+    )
     parser.add_argument("--client-credentials", type=Path, default=DEFAULT_CREDENTIALS)
     parser.add_argument("--registry-url", default=DEFAULT_REGISTRY_URL)
     parser.add_argument("--fake-base-url", default=DEFAULT_FAKE_BASE_URL)
@@ -628,6 +707,16 @@ def _validate(
         )
     if not args.client_credentials.exists():
         raise BaselineError(f"No client credentials at {args.client_credentials}")
+    if not args.corpus.exists():
+        raise BaselineError(
+            f"No corpus at {args.corpus}; build scale corpora with "
+            "build_corpus.py --scale N --padded-dir DIR"
+        )
+    if args.skip_retrieval and not args.skip_load:
+        raise BaselineError(
+            "The retrieval step loads the corpus, so --skip-retrieval needs --skip-load "
+            "with the corpus already registered"
+        )
     run_dir = args.runs_dir / f"{args.date}-{args.name}"
     if run_dir.exists():
         raise BaselineError(f"{run_dir} already exists; choose another --name")
@@ -643,7 +732,10 @@ def _run(
     call_log = work / "calls.jsonl"
     durations: dict[str, float] = {}
     retrieval = tasks = None
-    fake = _start_fake_servers(call_log, args.allowed_host, work / "fake_servers.log")
+    padded = has_padding(args.corpus)
+    fake = _start_fake_servers(
+        call_log, args.allowed_host, work / "fake_servers.log", args.corpus, padded
+    )
     try:
         if not args.skip_retrieval:
             output = run_dir / "retrieval.json"
@@ -676,6 +768,8 @@ def _run(
             tasks = json.loads(output.read_text(encoding="utf-8"))
     finally:
         _stop(fake)
+        if padded and not args.keep_padding:
+            _remove_padding(args, work)
     logger.info(f"Logs and the call log are in {work}")
     return retrieval, tasks, durations
 

@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 
 import pytest
-from brain_eval import run_baseline
+from brain_eval import build_corpus, run_baseline
+from brain_eval.corpus import pad_corpus
+from brain_eval.fake_servers import load_corpus
 
 pytestmark = pytest.mark.unit
 
@@ -25,6 +27,8 @@ def _args(tmp_path, **overrides):
         "skip_skills": True,
         "skill_base_url": None,
         "client_credentials": credentials,
+        "corpus": build_corpus.CORPUS_FILE,
+        "keep_padding": False,
         "registry_url": "http://localhost",
         "fake_base_url": "http://host.docker.internal:9100",
         "allowed_host": "host.docker.internal:9100",
@@ -113,6 +117,54 @@ class TestValidate:
 
         with pytest.raises(run_baseline.BaselineError, match="No client credentials"):
             run_baseline._validate(args)
+
+    def test_a_missing_corpus_says_how_to_build_one(self, tmp_path):
+        with pytest.raises(run_baseline.BaselineError, match="--scale"):
+            run_baseline._validate(_args(tmp_path, corpus=tmp_path / "corpus_1000.json"))
+
+    def test_tasks_alone_need_the_corpus_already_loaded(self, tmp_path):
+        with pytest.raises(run_baseline.BaselineError, match="--skip-load"):
+            run_baseline._validate(_args(tmp_path, skip_retrieval=True, skip_load=False))
+
+
+@pytest.fixture(scope="module")
+def padded_corpus(tmp_path_factory):
+    core = load_corpus(build_corpus.CORPUS_FILE)
+    path = tmp_path_factory.mktemp("padded") / "corpus_200.json"
+    path.write_text(build_corpus.corpus_json(pad_corpus(core, 200)), encoding="utf-8")
+    return path
+
+
+class TestScaleCorpus:
+    def test_only_a_padded_corpus_has_filler_servers(self, padded_corpus):
+        assert run_baseline.has_padding(padded_corpus)
+        assert not run_baseline.has_padding(build_corpus.CORPUS_FILE)
+
+    def test_names_the_corpus_by_its_manifest_entry(self, padded_corpus):
+        assert run_baseline.corpus_label(build_corpus.CORPUS_FILE) == "core"
+        assert run_baseline.corpus_label(padded_corpus) == "not in the manifest"
+
+    def test_every_step_gets_the_corpus(self, tmp_path, padded_corpus):
+        args = _args(tmp_path, corpus=padded_corpus)
+
+        for command in (
+            run_baseline._retrieval_command(args, Path("out.json")),
+            run_baseline._tasks_command(args, Path("out.json"), Path("calls.jsonl")),
+            run_baseline._remove_padding_command(args),
+        ):
+            assert command[command.index("--corpus") + 1] == str(padded_corpus)
+
+    def test_a_failed_removal_is_logged_with_the_command_not_raised(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        def fail(*args):
+            raise run_baseline.BaselineError("remove filler servers failed")
+
+        monkeypatch.setattr(run_baseline, "_run_step", fail)
+
+        run_baseline._remove_padding(_args(tmp_path), tmp_path)
+
+        assert "--remove-padding" in caplog.text
 
 
 class TestCommands:
