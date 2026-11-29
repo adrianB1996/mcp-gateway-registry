@@ -131,7 +131,8 @@ def build_manifest(
         if padded_dir is not None:
             padded_dir.mkdir(parents=True, exist_ok=True)
             path = padded_dir / f"corpus_{scale}.json"
-            path.write_text(text, encoding="utf-8")
+            # LF on every platform, so the file matches the hash in manifest.json.
+            path.write_text(text, encoding="utf-8", newline="\n")
             logger.info(f"Wrote {path} ({padded.tool_count()} tools)")
     return manifest
 
@@ -202,7 +203,7 @@ def main() -> int:
 
     for path, content in outputs.items():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(content, encoding="utf-8", newline="\n")
     logger.info(
         f"Wrote {len(outputs)} files under {FIXTURE_DIR} in {time.perf_counter() - started:.1f}s"
     )

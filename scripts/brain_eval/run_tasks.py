@@ -13,15 +13,22 @@ Before running:
 2. Start the fake MCP servers, logging to the file this script reads:
    ``uv run python scripts/brain_eval/fake_servers.py --log brain-eval-calls.jsonl``.
 3. Load the corpus once with ``run_retrieval.py`` (it registers every server).
-4. Put an admin token in ``.token`` (the "Get JWT Token" button in the UI).
-5. For the default provider, pull the model: ``ollama pull qwen3:8b``.
+4. Give it credentials: ``--client-credentials .oauth-tokens/admin-bot.json``
+   mints a fresh token before each task, or put a token that outlives the run
+   in ``.token`` (the "Get JWT Token" button in the UI).
+5. For the default provider, pull the model: ``ollama pull nemotron-3.5-lightning:30b``.
 
 Usage:
-    # Baseline on every task with qwen3:8b on Ollama
-    uv run python scripts/brain_eval/run_tasks.py --arm A --output tasks-A.json
+    # Baseline on every task with nemotron-3.5-lightning:30b on Ollama, refreshing the token
+    uv run python scripts/brain_eval/run_tasks.py --arm A \\
+        --client-credentials .oauth-tokens/admin-bot.json --output tasks-A.json
 
     # Five tuning tasks, to check the setup end to end
     uv run python scripts/brain_eval/run_tasks.py --split tuning --limit 5
+
+    # Quick comparison of a model: every fifth task (45 of 222, every domain)
+    uv run python scripts/brain_eval/run_tasks.py --every 5 --model qwen3.6:35b \
+        --client-credentials .oauth-tokens/admin-bot.json --output quick-qwen3.6.json
 
     # Claude confirmation pass: three repeats, because it cannot run at temperature 0
     ANTHROPIC_API_KEY=... uv run python scripts/brain_eval/run_tasks.py \\
@@ -35,7 +42,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -50,6 +57,10 @@ for _path in (_REPO_ROOT, _SCRIPTS_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from brain_eval.auth import (  # noqa: E402
+    TokenSource,
+    load_client_credentials,
+)
 from brain_eval.build_corpus import CORPUS_FILE, MANIFEST_FILE  # noqa: E402
 from brain_eval.fake_servers import DEFAULT_LOG, load_corpus  # noqa: E402
 from brain_eval.harness import HarnessError  # noqa: E402
@@ -79,7 +90,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROVIDER: str = "ollama"
-DEFAULT_MODEL: str = "qwen3:8b"
+# Chosen on 2026-11-29 by comparing four local models on the same 45 tasks
+# (docs/design/knowledge-graph-search.md, Where Phase 0 stands).
+DEFAULT_MODEL: str = "nemotron-3.5-lightning:30b"
 # LangGraph counts each model turn and each tool step; 25 is its own default.
 DEFAULT_MAX_STEPS: int = 25
 OLLAMA_TAGS_TIMEOUT_SECONDS: float = 5.0
@@ -97,6 +110,10 @@ For each request:
 
 Use the values in the request and make reasonable assumptions for anything missing. Do not ask the user questions. The current UTC time is {current_utc_time}."""
 INVOKE_TOOL: str = "invoke_mcp_tool"
+# A refreshed token must outlive the task about to start by this margin.
+TOKEN_MARGIN_SECONDS: float = 30.0
+
+TokenFn = Callable[[], str]
 
 
 def _record_tool_call(
@@ -164,7 +181,7 @@ def ollama_digest(
     return None
 
 
-def _load_eval_agent() -> ModuleType:
+def load_eval_agent() -> ModuleType:
     """Import ``agents/agent.py``, which imports its neighbours by bare name."""
     if str(_AGENTS_DIR) not in sys.path:
         sys.path.insert(0, str(_AGENTS_DIR))
@@ -177,18 +194,20 @@ def build_langgraph_agent(
     provider: str,
     model_id: str,
     registry_url: str,
-    token: str,
+    token_fn: TokenFn,
     max_steps: int,
 ) -> AgentFn:
     """Set up the eval agent once and return a callable that runs one task.
 
     Each task starts a fresh conversation with only the system prompt, so no
-    task sees another's history.
+    task sees another's history. ``token_fn`` is called before each task, and
+    its token goes to both the registry search client and the tool calls.
 
     Raises:
         HarnessError: The model cannot be created or the registry URL is unusable.
     """
-    eval_agent = _load_eval_agent()
+    eval_agent = load_eval_agent()
+    token = token_fn()
     eval_agent.agent_settings.auth_token = token
     eval_agent.agent_settings.registry_url = registry_url
     try:
@@ -206,6 +225,9 @@ def build_langgraph_agent(
     system_prompt = EVAL_SYSTEM_PROMPT.format(current_utc_time=eval_agent.current_utc_time)
 
     async def _run(text: str) -> AgentRun:
+        task_token = token_fn()
+        eval_agent.agent_settings.auth_token = task_token
+        eval_agent.registry_client.jwt_token = task_token
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": text},
@@ -239,7 +261,14 @@ def _parse_args() -> argparse.Namespace:
         "--token-file",
         type=Path,
         default=DEFAULT_TOKEN_FILE,
-        help=f"Token file (default: {DEFAULT_TOKEN_FILE})",
+        help=f"Token file (default: {DEFAULT_TOKEN_FILE}). Ignored with --client-credentials",
+    )
+    parser.add_argument(
+        "--client-credentials",
+        type=Path,
+        default=None,
+        help="JSON file with client_id, client_secret, keycloak_url and keycloak_realm, such "
+        "as .oauth-tokens/admin-bot.json. Mints a fresh token before each task as needed",
     )
     parser.add_argument(
         "--corpus", type=Path, default=CORPUS_FILE, help=f"Corpus file (default: {CORPUS_FILE})"
@@ -266,6 +295,13 @@ def _parse_args() -> argparse.Namespace:
         "--task-id", action="append", default=[], help="Run only this task; repeatable"
     )
     parser.add_argument("--limit", type=int, default=None, help="Run at most this many tasks")
+    parser.add_argument(
+        "--every",
+        type=int,
+        default=1,
+        help="Run every Nth task of the corpus, for a quick comparison that covers every "
+        "domain; 5 gives 45 of 222 tasks (default: 1, all)",
+    )
     parser.add_argument(
         "--repeats", type=int, default=1, help="Runs per task, to show the spread (default: 1)"
     )
@@ -301,6 +337,18 @@ def _log_summary(
     logger.info(f"Arm {report.arm} whole-task results:\n{json.dumps(summary, indent=2)}")
 
 
+def _token_fn(
+    args: argparse.Namespace,
+) -> TokenFn:
+    """Return the token supplier: refreshing from client credentials, or a fixed file."""
+    if args.client_credentials is None:
+        token = read_token(args.token_file)
+        return lambda: token
+    source = TokenSource(load_client_credentials(args.client_credentials))
+    min_seconds = args.timeout + TOKEN_MARGIN_SECONDS
+    return lambda: source.token(min_seconds)
+
+
 async def _run(
     args: argparse.Namespace,
 ) -> TaskReport:
@@ -309,14 +357,13 @@ async def _run(
     digest, entry = corpus_hash(args.corpus, MANIFEST_FILE)
     if entry is None:
         logger.warning(f"{args.corpus} matches no entry in {MANIFEST_FILE}")
-    tasks = select_tasks(corpus, args.split, args.task_id, args.limit)
+    tasks = select_tasks(corpus, args.split, args.task_id, args.limit, args.every)
     logger.warning(f"Running {len(tasks)} tasks x {args.repeats} repeats with {args.model}")
     model_digest = None
     if args.provider == "ollama":
-        model_digest = ollama_digest(_load_eval_agent().ollama_base_url(), args.model)
-    token = read_token(args.token_file)
+        model_digest = ollama_digest(load_eval_agent().ollama_base_url(), args.model)
     agent = build_langgraph_agent(
-        args.provider, args.model, args.registry_url, token, args.max_steps
+        args.provider, args.model, args.registry_url, _token_fn(args), args.max_steps
     )
     results = await run_tasks(tasks, agent, CallLog(args.call_log), args.repeats, args.timeout)
     return build_report(

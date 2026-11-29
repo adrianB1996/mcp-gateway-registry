@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+"""Run the whole eval in one command and file it under evaluations/.
+
+Checks the stack is ready, starts the fake MCP servers, loads the corpus,
+runs the retrieval lookups and the whole tasks, stops the fake servers, and
+writes a run folder with both reports and a ``run.md`` that records how the
+run was produced: the commit and whether the tree had uncommitted changes, the
+command, the model and its digest, the Ollama version, the settings, the
+machine and the results. With ``--compare-tasks`` or ``--compare-retrieval`` it
+also adds a paired comparison against a filed baseline.
+
+The two runners stay usable on their own; this script calls them as
+subprocesses, so a run here is the same as running them by hand.
+
+Before running: the local stack is up with the local-only SSRF overrides,
+``.oauth-tokens/admin-bot.json`` exists (``cli/bootstrap_user_and_m2m_setup.sh``),
+the eval model is pulled in Ollama, and nothing else listens on port 9100.
+
+Usage:
+    # Full baseline: retrieval plus all 222 tasks, about an hour
+    uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a-nemotron \\
+        --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
+
+    # Quick check of a change against the filed quick baseline, about 12 minutes
+    uv run python scripts/brain_eval/run_baseline.py --name quick-improved-search --arm B \\
+        --every 5 --skip-load --skip-skills \\
+        --compare-tasks evaluations/knowledge-graph-search/runs/2026-11-29-nemotron-num-batch/report.json
+"""
+
+import argparse
+import json
+import logging
+import os
+import platform
+import shlex
+import subprocess  # nosec B404 - runs only the hardcoded brain_eval scripts, git and nvidia-smi
+import sys
+import tempfile
+import time
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+_REPO_ROOT = _SCRIPTS_DIR.parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from brain_eval.compare_runs import compare, format_comparison  # noqa: E402
+from brain_eval.run_tasks import DEFAULT_MODEL, load_eval_agent  # noqa: E402
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s,p%(process)s,{%(filename)s:%(lineno)d},%(levelname)s,%(message)s",
+)
+logger = logging.getLogger(__name__)
+
+BRAIN_EVAL_DIR: Path = _SCRIPTS_DIR / "brain_eval"
+DEFAULT_RUNS_DIR: Path = _REPO_ROOT / "evaluations" / "knowledge-graph-search" / "runs"
+DEFAULT_CREDENTIALS: Path = _REPO_ROOT / ".oauth-tokens" / "admin-bot.json"
+DEFAULT_REGISTRY_URL: str = "http://localhost"
+DEFAULT_FAKE_BASE_URL: str = "http://host.docker.internal:9100"
+DEFAULT_ALLOWED_HOST: str = "host.docker.internal:9100"
+FAKE_PORT: int = 9100
+FAKE_PROBE_SERVER: str = "ledgerline"
+FAKE_START_SECONDS: int = 90
+DEFAULT_TASK_TIMEOUT: int = 240
+RETRIEVAL_TIMEOUT_SECONDS: int = 3600
+TASKS_TIMEOUT_SECONDS: int = 12 * 3600
+PROBE_TIMEOUT_SECONDS: float = 5.0
+GIT_TIMEOUT_SECONDS: int = 10
+GPU_QUERY_TIMEOUT_SECONDS: int = 10
+
+
+class BaselineError(RuntimeError):
+    """The run cannot start or a step failed."""
+
+
+def _python_script(
+    name: str,
+) -> list[str]:
+    """Return the command prefix that runs one brain_eval script with this Python."""
+    return [sys.executable, str(BRAIN_EVAL_DIR / name)]
+
+
+def _run_step(
+    name: str,
+    command: list[str],
+    timeout: int,
+    log_path: Path,
+) -> float:
+    """Run one runner as a subprocess, logging to a file; return its duration.
+
+    Raises:
+        BaselineError: The step failed or timed out. The message names its log.
+    """
+    logger.info(f"{name}: {shlex.join(command[1:])}")
+    started = time.perf_counter()
+    try:
+        with log_path.open("w", encoding="utf-8") as log:
+            subprocess.run(  # nosec B603 - hardcoded internal script path and flags
+                command,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                check=True,
+                cwd=_REPO_ROOT,
+            )
+    except subprocess.TimeoutExpired as error:
+        raise BaselineError(f"{name} timed out after {timeout}s; see {log_path}") from error
+    except subprocess.CalledProcessError as error:
+        raise BaselineError(
+            f"{name} failed with exit {error.returncode}; see {log_path}"
+        ) from error
+    elapsed = time.perf_counter() - started
+    logger.info(f"{name} finished in {elapsed / 60:.1f} minutes")
+    return elapsed
+
+
+def _check_ready(
+    registry_url: str,
+    model: str | None,
+    ollama_url: str,
+) -> None:
+    """Fail early if the registry, the model or the fake-server port is not ready.
+
+    Raises:
+        BaselineError: Something the run needs is missing, with what to do about it.
+    """
+    try:
+        status = httpx.get(f"{registry_url}/health", timeout=PROBE_TIMEOUT_SECONDS).status_code
+    except httpx.HTTPError as error:
+        raise BaselineError(f"Registry at {registry_url} is not reachable: {error}") from error
+    if status != 200:
+        raise BaselineError(f"{registry_url}/health returned {status}; start the stack first")
+    if _fake_servers_up():
+        raise BaselineError(
+            f"Something already listens on port {FAKE_PORT}. Stop the fake servers you "
+            "started by hand; this script starts its own so it knows where calls are logged."
+        )
+    if model is not None and _ollama_model_digest(ollama_url, model) is None:
+        raise BaselineError(
+            f"{model} is not pulled in Ollama at {ollama_url}; run: ollama pull {model}"
+        )
+
+
+def _fake_servers_up() -> bool:
+    """Return True if a fake MCP server answers on the local port."""
+    try:
+        httpx.post(f"http://127.0.0.1:{FAKE_PORT}/{FAKE_PROBE_SERVER}/mcp", timeout=2.0)
+    except httpx.HTTPError:
+        return False
+    return True
+
+
+def _start_fake_servers(
+    call_log: Path,
+    allowed_host: str,
+    log_path: Path,
+) -> subprocess.Popen:
+    """Start the fake MCP servers and wait until they answer.
+
+    Raises:
+        BaselineError: They did not answer in time.
+    """
+    command = [
+        *_python_script("fake_servers.py"),
+        "--log",
+        str(call_log),
+        "--allowed-host",
+        allowed_host,
+    ]
+    log = log_path.open("w", encoding="utf-8")
+    process = subprocess.Popen(  # nosec B603 - hardcoded internal script path and flags
+        command, stdout=log, stderr=subprocess.STDOUT, cwd=_REPO_ROOT
+    )
+    deadline = time.monotonic() + FAKE_START_SECONDS
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise BaselineError(f"The fake servers exited at start; see {log_path}")
+        if _fake_servers_up():
+            logger.info(f"Fake servers are up; calls go to {call_log}")
+            return process
+        time.sleep(1)
+    process.terminate()
+    raise BaselineError(
+        f"The fake servers did not answer within {FAKE_START_SECONDS}s; see {log_path}"
+    )
+
+
+def _stop(
+    process: subprocess.Popen,
+) -> None:
+    """Stop a child process, killing it if it does not exit within ten seconds."""
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+
+
+def _ollama_model_digest(
+    ollama_url: str,
+    model: str,
+) -> str | None:
+    """Return a pulled model's digest, or None if Ollama is down or lacks it."""
+    try:
+        models = httpx.get(f"{ollama_url}/api/tags", timeout=PROBE_TIMEOUT_SECONDS).json()["models"]
+    except (httpx.HTTPError, KeyError, ValueError):
+        return None
+    for entry in models:
+        if model in (entry.get("name"), entry.get("model")):
+            return entry.get("digest")
+    return None
+
+
+def _ollama_version(
+    ollama_url: str,
+) -> str:
+    """Return Ollama's version, or "unknown"."""
+    try:
+        return httpx.get(f"{ollama_url}/api/version", timeout=PROBE_TIMEOUT_SECONDS).json()[
+            "version"
+        ]
+    except (httpx.HTTPError, KeyError, ValueError):
+        return "unknown"
+
+
+def _git(
+    *args: str,
+) -> str:
+    """Run a read-only git command in the repository and return its output."""
+    result = subprocess.run(  # nosec B603 B607 - hardcoded command
+        ["git", *args], capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS, cwd=_REPO_ROOT
+    )
+    return result.stdout.strip() if result.returncode == 0 else "unknown"
+
+
+def _gpu() -> str:
+    """Describe the NVIDIA GPU, or say none was found."""
+    try:
+        result = subprocess.run(  # nosec B603 B607 - hardcoded command
+            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=GPU_QUERY_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "no NVIDIA GPU found"
+    return result.stdout.strip() or "no NVIDIA GPU found"
+
+
+def _machine() -> str:
+    """Describe the machine: OS, CPU, RAM and GPU."""
+    import psutil
+
+    ram_gb = psutil.virtual_memory().total / 1024**3
+    cpu = platform.processor() or platform.machine()
+    return f"{platform.platform()}, {cpu}, {ram_gb:.0f} GB RAM, GPU: {_gpu()}"
+
+
+def collect_metadata(
+    args: argparse.Namespace,
+    command: list[str],
+) -> dict[str, Any]:
+    """Gather what run.md records about how the run was produced."""
+    eval_agent = load_eval_agent()
+    dirty = _git("status", "--porcelain")
+    ollama_url = eval_agent.ollama_base_url()
+    return {
+        "date": args.date,
+        "command": shlex.join(["uv", "run", "python", *command]),
+        "commit": _git("rev-parse", "--short", "HEAD"),
+        "branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
+        "uncommitted_changes": 0 if dirty in ("", "unknown") else len(dirty.splitlines()),
+        "machine": _machine(),
+        "ollama_version": _ollama_version(ollama_url),
+        "settings": {
+            "temperature": eval_agent.DEFAULT_TEMPERATURE,
+            "seed": eval_agent.OLLAMA_SEED,
+            "context tokens": eval_agent.OLLAMA_NUM_CTX,
+            "prompt batch": eval_agent.OLLAMA_NUM_BATCH,
+            "thinking": eval_agent.OLLAMA_REASONING,
+            "task time limit (s)": args.timeout,
+            "every Nth task": args.every,
+        },
+    }
+
+
+def _retrieval_section(
+    report: dict[str, Any],
+) -> list[str]:
+    """Render the retrieval results as markdown lines."""
+    lines = [
+        "### Retrieval",
+        "",
+        "| Lookups | Queries | Top-1 | NDCG@10 | Recall@10 | MRR |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, summary in report["categories"].items():
+        lines.append(
+            f"| {name} | {summary['queries']} | {summary['hit_at_1']:.2f} | {summary['ndcg']:.2f} "
+            f"| {summary['recall']:.2f} | {summary['mrr']:.2f} |"
+        )
+    ladder = ", ".join(
+        f"level {step['level']}: {step['hit_at_1']:.2f}" for step in report["ladder"]
+    )
+    return [*lines, "", f"Collision ladder top-1: {ladder}.", ""]
+
+
+def _tasks_section(
+    report: dict[str, Any],
+) -> list[str]:
+    """Render the whole-task results as markdown lines."""
+    by_tools: dict[int, list[float]] = {}
+    for task in report["tasks"]:
+        by_tools.setdefault(len(task["expected_tools"]), []).append(task["completed"])
+    overall = report["overall"]
+    lines = [
+        "### Whole tasks",
+        "",
+        f"Model `{report['model']}`, digest `{(report['model_digest'] or 'unknown')[:12]}`. "
+        f"{overall['tasks']} task runs, {overall['errors']} hit an error or limit.",
+        "",
+        "| Slice | Tasks | Completion |",
+        "|---|---|---|",
+        f"| All | {overall['tasks']} | {overall['completion']:.2f} |",
+    ]
+    for name, summary in report["splits"].items():
+        lines.append(f"| Split {name} | {summary['tasks']} | {summary['completion']:.2f} |")
+    for count, values in sorted(by_tools.items()):
+        lines.append(
+            f"| {count} expected tools | {len(values)} | {sum(values) / len(values):.2f} |"
+        )
+    for name, summary in report["groups"].items():
+        if name != "none":
+            lines.append(f"| Group {name} | {summary['tasks']} | {summary['completion']:.2f} |")
+    return [*lines, ""]
+
+
+def render_run_md(
+    name: str,
+    metadata: dict[str, Any],
+    retrieval: dict[str, Any] | None,
+    tasks: dict[str, Any] | None,
+    comparisons: list[str],
+) -> str:
+    """Write the run.md text from the reports and how they were produced.
+
+    Args:
+        name: The run folder name.
+        metadata: From ``collect_metadata``, plus "durations" in minutes.
+        retrieval: The retrieval report, or None if skipped.
+        tasks: The whole-task report, or None if skipped.
+        comparisons: Pre-formatted comparison tables, if any.
+
+    Returns:
+        Markdown for run.md. The "What and why" section is left for a person.
+    """
+    dirty = metadata["uncommitted_changes"]
+    code = f"`{metadata['branch']}` at `{metadata['commit']}`"
+    if dirty:
+        code += f", with {dirty} uncommitted file changes"
+    settings = ", ".join(f"{key} {value}" for key, value in metadata["settings"].items())
+    durations = ", ".join(
+        f"{step} {minutes:.1f} min" for step, minutes in metadata["durations"].items()
+    )
+    corpus = (tasks or retrieval or {}).get("corpus_sha256") or "unknown"
+    lines = [
+        f"# {name}",
+        "",
+        "## What and why",
+        "",
+        "Written by run_baseline.py. Replace this line with what the run tests and why.",
+        "",
+        "## Setup",
+        "",
+        "| | |",
+        "|---|---|",
+        f"| Date | {metadata['date']} |",
+        f"| Code | {code} |",
+        f"| Corpus | SHA-256 `{corpus[:12]}...` |",
+        f"| Ollama | {metadata['ollama_version']} |",
+        f"| Settings | {settings} |",
+        f"| Machine | {metadata['machine']} |",
+        f"| Durations | {durations} |",
+        "",
+        "```bash",
+        metadata["command"],
+        "```",
+        "",
+        "## Results",
+        "",
+    ]
+    if retrieval is not None:
+        lines += _retrieval_section(retrieval)
+    if tasks is not None:
+        lines += _tasks_section(tasks)
+    for table in comparisons:
+        # format_comparison starts with "<kind> on <metric>", such as "tasks on completed".
+        kind = table.split(" on ", 1)[0]
+        lines += [f"### Comparison, {kind}", "", "```text", table, "```", ""]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _retrieval_command(
+    args: argparse.Namespace,
+    output: Path,
+) -> list[str]:
+    command = [
+        *_python_script("run_retrieval.py"),
+        "--arm", args.arm,
+        "--registry-url", args.registry_url,
+        "--client-credentials", str(args.client_credentials),
+        "--fake-base-url", args.fake_base_url,
+        "--output", str(output),
+    ]  # fmt: skip
+    if args.skip_load:
+        command.append("--skip-load")
+    if args.skip_skills:
+        command.append("--skip-skills")
+    elif args.skill_base_url:
+        command += ["--skill-base-url", args.skill_base_url]
+    return command
+
+
+def _tasks_command(
+    args: argparse.Namespace,
+    output: Path,
+    call_log: Path,
+) -> list[str]:
+    return [
+        *_python_script("run_tasks.py"),
+        "--arm", args.arm,
+        "--registry-url", args.registry_url,
+        "--client-credentials", str(args.client_credentials),
+        "--model", args.model,
+        "--every", str(args.every),
+        "--timeout", str(args.timeout),
+        "--call-log", str(call_log),
+        "--output", str(output),
+    ]  # fmt: skip
+
+
+def _comparisons(
+    args: argparse.Namespace,
+    retrieval: dict[str, Any] | None,
+    tasks: dict[str, Any] | None,
+) -> list[str]:
+    """Compare against the filed baselines named on the command line."""
+    tables = []
+    for baseline, report in ((args.compare_retrieval, retrieval), (args.compare_tasks, tasks)):
+        if baseline is None or report is None:
+            continue
+        base = json.loads(baseline.read_text(encoding="utf-8"))
+        label = baseline.parent.name if baseline.name == "report.json" else baseline.stem
+        tables.append(format_comparison(compare(base, report, label_a=label, label_b=args.name)))
+    return tables
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run the brain eval in one command and file it under evaluations/.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples:
+  uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a-nemotron --skip-skills
+  uv run python scripts/brain_eval/run_baseline.py --name quick-change --every 5 --skip-load \\
+      --skip-skills --compare-tasks evaluations/knowledge-graph-search/runs/<run>/report.json
+""",
+    )
+    parser.add_argument(
+        "--name", required=True, help="Run folder name after the date, such as tasks-arm-b"
+    )
+    parser.add_argument("--arm", default="A", help="Arm label for the reports (default: A)")
+    parser.add_argument(
+        "--model", default=DEFAULT_MODEL, help=f"Eval model (default: {DEFAULT_MODEL})"
+    )
+    parser.add_argument(
+        "--every", type=int, default=1, help="Run every Nth task; 5 for the quick check"
+    )
+    parser.add_argument(
+        "--timeout", type=int, default=DEFAULT_TASK_TIMEOUT, help="Seconds per task"
+    )
+    parser.add_argument("--skip-retrieval", action="store_true", help="Run whole tasks only")
+    parser.add_argument("--skip-tasks", action="store_true", help="Run retrieval only")
+    parser.add_argument("--skip-load", action="store_true", help="The corpus is already registered")
+    parser.add_argument("--skip-skills", action="store_true", help="Do not load or score skills")
+    parser.add_argument(
+        "--skill-base-url",
+        default=os.environ.get("BRAIN_EVAL_SKILL_BASE_URL"),
+        help="Public URL of tests/fixtures/brain_eval/skills (default: $BRAIN_EVAL_SKILL_BASE_URL)",
+    )
+    parser.add_argument("--client-credentials", type=Path, default=DEFAULT_CREDENTIALS)
+    parser.add_argument("--registry-url", default=DEFAULT_REGISTRY_URL)
+    parser.add_argument("--fake-base-url", default=DEFAULT_FAKE_BASE_URL)
+    parser.add_argument("--allowed-host", default=DEFAULT_ALLOWED_HOST)
+    parser.add_argument(
+        "--compare-tasks", type=Path, default=None, help="Filed whole-task report to compare with"
+    )
+    parser.add_argument(
+        "--compare-retrieval",
+        type=Path,
+        default=None,
+        help="Filed retrieval report to compare with",
+    )
+    parser.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    parser.add_argument("--date", default=date.today().isoformat(), help="Date in the folder name")
+    parser.add_argument("--debug", action="store_true", help="Enable debug logging")
+    return parser.parse_args()
+
+
+def _validate(
+    args: argparse.Namespace,
+) -> Path:
+    """Check the options make sense and return the new run folder.
+
+    Raises:
+        BaselineError: The options conflict or the folder already exists.
+    """
+    if args.skip_retrieval and args.skip_tasks:
+        raise BaselineError("Nothing to run: both --skip-retrieval and --skip-tasks were given")
+    if (
+        not args.skip_retrieval
+        and not args.skip_load
+        and not args.skip_skills
+        and not args.skill_base_url
+    ):
+        raise BaselineError(
+            "Loading skills needs --skill-base-url; pass --skip-skills to run without them"
+        )
+    if not args.client_credentials.exists():
+        raise BaselineError(f"No client credentials at {args.client_credentials}")
+    run_dir = args.runs_dir / f"{args.date}-{args.name}"
+    if run_dir.exists():
+        raise BaselineError(f"{run_dir} already exists; choose another --name")
+    return run_dir
+
+
+def _run(
+    args: argparse.Namespace,
+    run_dir: Path,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, float]]:
+    """Start the fake servers, run the selected steps, and return their reports."""
+    work = Path(tempfile.mkdtemp(prefix="brain-eval-"))
+    call_log = work / "calls.jsonl"
+    durations: dict[str, float] = {}
+    retrieval = tasks = None
+    fake = _start_fake_servers(call_log, args.allowed_host, work / "fake_servers.log")
+    try:
+        if not args.skip_retrieval:
+            output = run_dir / "retrieval.json"
+            seconds = _run_step(
+                "retrieval",
+                _retrieval_command(args, output),
+                RETRIEVAL_TIMEOUT_SECONDS,
+                work / "retrieval.log",
+            )
+            durations["retrieval"] = seconds / 60
+            retrieval = json.loads(output.read_text(encoding="utf-8"))
+        if not args.skip_tasks:
+            output = run_dir / "tasks.json"
+            seconds = _run_step(
+                "tasks",
+                _tasks_command(args, output, call_log),
+                TASKS_TIMEOUT_SECONDS,
+                work / "tasks.log",
+            )
+            durations["tasks"] = seconds / 60
+            tasks = json.loads(output.read_text(encoding="utf-8"))
+    finally:
+        _stop(fake)
+    logger.info(f"Logs and the call log are in {work}")
+    return retrieval, tasks, durations
+
+
+def main() -> int:
+    """Check, run, and file the eval; return the process exit code."""
+    args = _parse_args()
+    if args.debug:
+        logging.getLogger().setLevel(logging.DEBUG)
+    started = time.perf_counter()
+    command = [str(Path(sys.argv[0]).as_posix()), *sys.argv[1:]]
+    try:
+        run_dir = _validate(args)
+        ollama_url = load_eval_agent().ollama_base_url()
+        _check_ready(args.registry_url, None if args.skip_tasks else args.model, ollama_url)
+        run_dir.mkdir(parents=True)
+        retrieval, tasks, durations = _run(args, run_dir)
+        metadata = collect_metadata(args, command)
+        metadata["durations"] = durations
+        text = render_run_md(
+            run_dir.name, metadata, retrieval, tasks, _comparisons(args, retrieval, tasks)
+        )
+        (run_dir / "run.md").write_text(text, encoding="utf-8")
+    except BaselineError as error:
+        logger.error(str(error))
+        return 1
+    elapsed = time.perf_counter() - started
+    logger.info(f"Filed {run_dir} in {int(elapsed // 60)} min {elapsed % 60:.0f} s")
+    logger.info(
+        "Next: fill in 'What and why' in run.md and add a row to "
+        "evaluations/knowledge-graph-search/README.md"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

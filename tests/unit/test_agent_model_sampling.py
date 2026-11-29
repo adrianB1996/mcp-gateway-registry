@@ -101,3 +101,18 @@ def test_ollama_model_runs_at_temperature_zero_with_fixed_context(monkeypatch):
     assert model.num_ctx == 8192
     assert model.reasoning is False
     assert model.base_url == "http://127.0.0.1:11434"
+
+
+def test_ollama_requests_carry_num_batch_with_the_other_options(monkeypatch):
+    pytest.importorskip("langchain_ollama")
+    from langchain_core.messages import HumanMessage
+
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    model = agent._create_model("ollama", "nemotron-3.5-lightning:30b")
+
+    options = model._chat_params([HumanMessage(content="hi")])["options"]
+
+    assert options["num_batch"] == 4096
+    assert options["num_ctx"] == 8192
+    assert options["temperature"] == 0.0
+    assert options["seed"] == 0

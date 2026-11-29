@@ -107,13 +107,19 @@ NO_SAMPLING_MODEL_PATTERN: re.Pattern[str] = re.compile(
 DEFAULT_EFFORT: str = "high"
 DEFAULT_TEMPERATURE: float = 0.0
 
-# Ollama runs the local eval model (qwen3:8b). OLLAMA_HOST is Ollama's own
+# Ollama runs the local eval model (nemotron-3.5-lightning:30b). OLLAMA_HOST is Ollama's own
 # setting and is often a bare host:port, so a scheme is added when missing.
 OLLAMA_HOST_ENV: str = "OLLAMA_HOST"
 DEFAULT_OLLAMA_URL: str = "http://127.0.0.1:11434"
-# 8,192 tokens keeps qwen3:8b at 4-bit inside an 8 GB GPU.
+# 8,192 tokens keeps the KV cache small, so more of a large model fits on the GPU.
 OLLAMA_NUM_CTX: int = 8192
 OLLAMA_SEED: int = 0
+# Prompt tokens per batch. A model larger than the GPU keeps most weights in
+# RAM and streams them across PCIe once per batch, so bigger batches read
+# prompts much faster. Measured on nemotron-3.5-lightning:30b with a 12 GB GPU
+# (2026-11-29): 391 prompt tokens/s at Ollama's default of 512, 1,625 at 4,096,
+# and no gain beyond that. Generation speed is unchanged.
+OLLAMA_NUM_BATCH: int = 4096
 # Thinking is off: it spends the small context, and Qwen advises against
 # greedy decoding with thinking on, while the eval needs temperature 0.
 OLLAMA_REASONING: bool = False
@@ -1204,14 +1210,28 @@ def _create_ollama_model(
         print("Error: langchain-ollama is not installed. Run: uv sync")
         return None
 
+    class _BatchedChatOllama(ChatOllama):
+        """ChatOllama plus num_batch, which langchain-ollama does not expose."""
+
+        num_batch: int | None = None
+
+        def _chat_params(self, messages, stop=None, **kwargs):
+            params = super()._chat_params(messages, stop, **kwargs)
+            if self.num_batch is not None:
+                params["options"]["num_batch"] = self.num_batch
+            return params
+
     base_url = ollama_base_url()
-    logger.info(f"Using Ollama at {base_url} with num_ctx={OLLAMA_NUM_CTX}")
-    return ChatOllama(
+    logger.info(
+        f"Using Ollama at {base_url} with num_ctx={OLLAMA_NUM_CTX}, num_batch={OLLAMA_NUM_BATCH}"
+    )
+    return _BatchedChatOllama(
         model=model_id,
         base_url=base_url,
         temperature=DEFAULT_TEMPERATURE,
         seed=OLLAMA_SEED,
         num_ctx=OLLAMA_NUM_CTX,
+        num_batch=OLLAMA_NUM_BATCH,
         reasoning=OLLAMA_REASONING,
     )
 

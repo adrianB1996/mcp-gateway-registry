@@ -14,13 +14,57 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `run_retrieval.py` | The command that runs the harness against a local registry and writes the baseline report |
 | `task_runner.py` | Runs an agent on each task, reads the calls each task added to the fake servers' log, and scores them |
 | `run_tasks.py` | The command that runs the eval agent from `agents/agent.py` on every task and writes the whole-task report |
+| `compare_runs.py` | Compares two reports task by task or lookup by lookup, with a paired 95% interval, overall and per slice |
+| `run_baseline.py` | Runs the whole eval in one command: checks the stack, starts the fake servers, runs retrieval and whole tasks, and files a run folder under `evaluations/` with an auto-written `run.md` |
+
+Results are filed in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), one folder per run, with the current baselines in its index. A change that can move the numbers ships with a filed run and its paired comparison.
+
+## Local-only security overrides
+
+> **Warning: these settings weaken the gateway's SSRF protection.** Use them only on a single-user local stack for this eval. Never put them in a shared, staging or production deployment, and never commit them. They live in two gitignored files, `.env` and `docker-compose.override.yml`, and nothing in the code depends on them.
+
+The fake MCP servers run on your machine, and the registry in Docker reaches them at `host.docker.internal`. That name resolves to a private address, which the registry and the auth server both refuse by default. The eval needs two overrides:
+
+| Override | Where | What it relaxes |
+|---|---|---|
+| `SSRF_ALLOWED_HOSTS=host.docker.internal` | `.env` | The registry's health checks and proxy may connect to any service on the Docker host |
+| The same setting passed to `auth-server` | `docker-compose.override.yml` | The auth server's MCP proxy may forward tool calls, with the caller's credentials, to any service on the Docker host |
+
+The risk: anyone who can register a server in this registry can point it at a port on your machine, such as Ollama on 11434, and reach it through the gateway. On a stack only you use, that is acceptable for the length of the eval. On Linux, where the fake servers bind to the Docker bridge address, allowlist that address (`SSRF_ALLOWED_HOSTS=172.17.0.1`) instead, with the same risk.
+
+The second override exists because the current prebuilt images check the allowlist in the auth server too, while this branch's `docker-compose.prebuilt.yml` predates that and passes the setting to the registry only. Without it, every call through the gateway fails with "Upstream MCP server blocked by egress policy" and every task scores zero. Once the branch picks up upstream's compose file, the override file is no longer needed, though `SSRF_ALLOWED_HOSTS` still is. `build_and_run.sh` applies the file when it exists:
+
+```yaml
+# docker-compose.override.yml (local only, gitignored)
+# WARNING: lets the auth server proxy reach services on the Docker host.
+services:
+  auth-server:
+    environment:
+      - SSRF_ALLOWED_HOSTS=${SSRF_ALLOWED_HOSTS:-}
+      - SSRF_ALLOWED_CIDRS=${SSRF_ALLOWED_CIDRS:-}
+      - GATEWAY_PROXY_ALLOW_PRIVATE_TARGETS=${GATEWAY_PROXY_ALLOW_PRIVATE_TARGETS:-false}
+```
+
+To undo them, delete `docker-compose.override.yml`, empty `SSRF_ALLOWED_HOSTS` in `.env`, and recreate the stack with `./build_and_run.sh`. Leave `GATEWAY_PROXY_ALLOW_PRIVATE_TARGETS` at `false`; the eval does not need it.
+
+## Running everything in one command
+
+With the stack up, the [local-only security overrides](#local-only-security-overrides) applied, `.oauth-tokens/admin-bot.json` created and the eval model pulled, one command runs and files a baseline. It starts its own fake servers, so stop any you started by hand:
+
+```bash
+uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a-nemotron     --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
+```
+
+It writes `evaluations/knowledge-graph-search/runs/<date>-<name>/` with `retrieval.json`, `tasks.json` and a `run.md` recording the commit (and any uncommitted changes), the command, the model, the Ollama version, the settings, the machine and the results. `--every 5` makes it the 12-minute quick check, `--compare-tasks` and `--compare-retrieval` add a paired comparison against a filed report, and `--skip-load`, `--skip-retrieval` and `--skip-tasks` leave steps out. Write the "What and why" section of `run.md` yourself and add the run to the index.
+
+The sections below run each step by hand.
 
 ## Running the baseline locally
 
 The baseline needs the local Docker Compose stack, because search uses the registry's embedding model. It runs on the CPU, so the GPU stays free for the whole-task runs.
 
-1. Start the stack with `./build_and_run.sh` and check `curl -s -o /dev/null -w '%{http_code}\n' http://localhost/health` returns 200.
-2. Start the fake servers in a second terminal: `uv run python scripts/brain_eval/fake_servers.py`. The registry checks each registered server's health, so it has to reach them.
+1. Apply the [local-only security overrides](#local-only-security-overrides), start the stack with `./build_and_run.sh`, and check `curl -s -o /dev/null -w '%{http_code}\n' http://localhost/health` returns 200.
+2. Start the fake servers in a second terminal: `uv run python scripts/brain_eval/fake_servers.py --allowed-host host.docker.internal:9100`. The registry checks each registered server's health, so it has to reach them, and the servers refuse any Host header they were not told to accept.
 3. Save an admin token from the registry UI's "Get JWT Token" button to `.token` at the repo root.
 4. Run the baseline:
 
@@ -36,6 +80,15 @@ The registry runs in Docker and reaches the fake servers through `--fake-base-ur
 uv run python scripts/brain_eval/fake_servers.py --host 172.17.0.1 --allowed-host 172.17.0.1:9100
 uv run python scripts/brain_eval/run_retrieval.py --arm A --fake-base-url http://172.17.0.1:9100 --skip-skills
 ```
+
+On Docker Desktop for Windows, `build_and_run.sh` stops at "Failed to prepare host log directory", because `scripts/prepare-log-dirs.sh` needs `sudo` to create `/var/log/containers/ai-registry`. That path is inside Docker's Linux VM, not on Windows, so create it there and skip the host step:
+
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm -v /var/log/containers:/var/log/containers alpine:latest \
+    sh -c "mkdir -p /var/log/containers/ai-registry && chown 1000:1000 /var/log/containers/ai-registry && chmod 0750 /var/log/containers/ai-registry"
+```
+
+The VM drops that directory whenever Docker Desktop restarts. The containers then come back with a root-owned directory, nginx cannot open its log, and `http://localhost/health` stops answering. Run the command again and restart the `registry`, `auth-server` and `mcpgw-server` containers.
 
 Skills are registered by the URL of their SKILL.md, because the registry fetches it and its SSRF guard refuses local addresses. Point `--skill-base-url` at the `tests/fixtures/brain_eval/skills` directory of a pushed branch. For a private repository, put a GitHub token in an environment variable and pass its name with `--skill-token-env GITHUB_TOKEN`; the token never goes on the command line. Without either, pass `--skip-skills`, and the report leaves the skill category out instead of scoring it as zero.
 
@@ -60,18 +113,28 @@ The log decides the score, not the agent's own account, because a call only coun
 
 1. Do steps 1 to 3 of the retrieval baseline, and run it once so the corpus is loaded.
 2. Start the fake servers with the log the runner reads, `brain-eval-calls.jsonl` in the directory you run from by default. Pass the same file to both with `--log` and `--call-log` to use another.
-3. Pull the model and check Ollama answers: `ollama pull qwen3:8b`, then `ollama list`. The agent reads `OLLAMA_HOST` and defaults to `http://127.0.0.1:11434`.
-4. Check the setup on a few tasks, then run them all:
+3. Pull the model and check Ollama answers: `ollama pull nemotron-3.5-lightning:30b`, then `ollama list`. It is a 25 GB mixture-of-experts model that needs Ollama 0.40 or later; on a 12 GB GPU Ollama runs part of it from RAM, so leave about 14 GB of RAM free. The agent asks Ollama for prompt batches of 4,096 tokens rather than the default 512, which reads prompts about four times faster when a model spills into RAM; a full run takes about an hour. `qwen3:8b` (5.2 GB) runs on an 8 GB GPU but completes about half as many tasks. The agent reads `OLLAMA_HOST` and defaults to `http://127.0.0.1:11434`.
+4. Check the setup on a few tasks, then run them all. A full run takes longer than a Keycloak access token lives (five minutes by default), so pass `--client-credentials` with the admin service account's file, which `cli/bootstrap_user_and_m2m_setup.sh` writes to `.oauth-tokens/admin-bot.json`. The runner then mints a token with the client credentials grant before each task whenever the current one would expire before the task's time limit. Without the option it reads `.token` once, which works only for a token that outlives the run, such as an 8-hour token from the UI.
 
 ```bash
-uv run python scripts/brain_eval/run_tasks.py --split tuning --limit 5
-uv run python scripts/brain_eval/run_tasks.py --arm A --output tasks-A.json
+uv run python scripts/brain_eval/run_tasks.py --split tuning --limit 5 \
+    --client-credentials .oauth-tokens/admin-bot.json
+uv run python scripts/brain_eval/run_tasks.py --arm A \
+    --client-credentials .oauth-tokens/admin-bot.json --output tasks-A.json
+```
+
+To compare models quickly, `--every 5` runs every fifth task of the corpus: 45 of 222 tasks, covering every domain, always the same set. Pass `--model` with any pulled Ollama model:
+
+```bash
+uv run python scripts/brain_eval/run_tasks.py --every 5 --model nemotron-3.5-lightning:30b \
+    --client-credentials .oauth-tokens/admin-bot.json --output quick-nemotron.json
 ```
 
 The Claude confirmation pass cannot run at temperature 0, so it runs three times and the report gives each repeat's completion:
 
 ```bash
-uv run python scripts/brain_eval/run_tasks.py --provider anthropic --model claude-opus-5-5     --repeats 3 --output tasks-A-claude.json
+uv run python scripts/brain_eval/run_tasks.py --provider anthropic --model claude-opus-5-5 \
+    --repeats 3 --output tasks-A-claude.json
 ```
 
 It reads the key from `ANTHROPIC_API_KEY`. Each task has a time limit (`--timeout`, 300 seconds by default) and a step limit (`--max-steps`, 25 by default). A task that hits either still scores the calls it made.
@@ -82,7 +145,6 @@ The runner gives the agent its own short system prompt instead of `agents/system
 
 Tool lookups and collision queries search with `entity_types` of `mcp_server` and `tool` together. The registry keeps tools inside their server's document, so asking for `tool` alone returns nothing.
 
-The registry and the auth server both refuse private upstream addresses. Set `SSRF_ALLOWED_HOSTS=host.docker.internal` in `.env` so the registry accepts the fake servers. The auth server's MCP proxy applies its own guard as well, and on a local Docker Desktop stack it still blocks `host.docker.internal`, so whole-task calls do not reach the fake servers yet.
 
 Three limits apply:
 

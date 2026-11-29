@@ -155,6 +155,7 @@ def select_tasks(
     split: str = "all",
     task_ids: Sequence[str] = (),
     limit: int | None = None,
+    every: int = 1,
 ) -> list[Task]:
     """Pick the tasks to run, in corpus order.
 
@@ -163,17 +164,22 @@ def select_tasks(
         split: "tuning", "hidden" or "all".
         task_ids: Run only these tasks. Empty means every task in the split.
         limit: Keep at most this many after filtering. None or 0 keeps all.
+        every: Keep every Nth task of the whole corpus before filtering, for a
+            quick run that still covers every domain. 5 gives 45 of 222 tasks,
+            the same set however the other filters are set.
 
     Returns:
         The selected tasks.
 
     Raises:
-        ValueError: The split is unknown, a task id is not in the corpus, or
-            nothing is left to run.
+        ValueError: The split is unknown, every is below 1, a task id is not
+            in the corpus, or nothing is left to run.
     """
     if split not in SPLITS:
         raise ValueError(f"Unknown split '{split}'. Use one of: {', '.join(SPLITS)}")
-    tasks = [task for task in corpus.tasks if split == "all" or task.split == split]
+    if every < 1:
+        raise ValueError(f"every must be at least 1, got {every}")
+    tasks = [task for task in corpus.tasks[::every] if split == "all" or task.split == split]
     if task_ids:
         unknown = set(task_ids) - {task.id for task in corpus.tasks}
         if unknown:

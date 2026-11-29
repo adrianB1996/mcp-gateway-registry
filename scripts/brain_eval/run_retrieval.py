@@ -43,6 +43,7 @@ for _path in (_REPO_ROOT, _SCRIPTS_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from brain_eval.auth import TokenSource, load_client_credentials  # noqa: E402
 from brain_eval.build_corpus import CORPUS_FILE, MANIFEST_FILE  # noqa: E402
 from brain_eval.corpus import Corpus  # noqa: E402
 from brain_eval.fake_servers import load_corpus  # noqa: E402
@@ -121,6 +122,15 @@ def corpus_hash(
     return digest, None
 
 
+def _token(
+    args: argparse.Namespace,
+) -> str:
+    """Mint a token from client credentials, or read the token file."""
+    if args.client_credentials is None:
+        return read_token(args.token_file)
+    return TokenSource(load_client_credentials(args.client_credentials)).token(min_seconds=0)
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Load the brain-eval corpus into a local registry and score its search.",
@@ -142,7 +152,14 @@ def _parse_args() -> argparse.Namespace:
         "--token-file",
         type=Path,
         default=DEFAULT_TOKEN_FILE,
-        help=f"Token file (default: {DEFAULT_TOKEN_FILE})",
+        help=f"Token file (default: {DEFAULT_TOKEN_FILE}). Ignored with --client-credentials",
+    )
+    parser.add_argument(
+        "--client-credentials",
+        type=Path,
+        default=None,
+        help="JSON file with client_id, client_secret, keycloak_url and keycloak_realm, such "
+        "as .oauth-tokens/admin-bot.json. Mints a token instead of reading --token-file",
     )
     parser.add_argument(
         "--corpus", type=Path, default=CORPUS_FILE, help=f"Corpus file (default: {CORPUS_FILE})"
@@ -238,7 +255,7 @@ def main() -> int:
             )
         from api.registry_client import RegistryClient
 
-        client = RegistryClient(args.registry_url, read_token(args.token_file))
+        client = RegistryClient(args.registry_url, _token(args))
         skills_loaded = (not args.skip_skills) if args.skip_load else _load(client, args, corpus)
         report = run_retrieval(
             client, corpus, args.arm, args.registry_url, digest, skills_loaded, args.max_results

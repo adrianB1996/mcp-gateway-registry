@@ -1,0 +1,189 @@
+"""Unit tests for scripts/brain_eval/run_baseline.py (the parts that need no stack)."""
+
+import argparse
+import json
+from pathlib import Path
+
+import pytest
+from brain_eval import run_baseline
+
+pytestmark = pytest.mark.unit
+
+
+def _args(tmp_path, **overrides):
+    credentials = tmp_path / "admin-bot.json"
+    credentials.write_text("{}")
+    values = {
+        "name": "quick-check",
+        "arm": "B",
+        "model": "nemotron-3.5-lightning:30b",
+        "every": 5,
+        "timeout": 240,
+        "skip_retrieval": False,
+        "skip_tasks": False,
+        "skip_load": True,
+        "skip_skills": True,
+        "skill_base_url": None,
+        "client_credentials": credentials,
+        "registry_url": "http://localhost",
+        "fake_base_url": "http://host.docker.internal:9100",
+        "allowed_host": "host.docker.internal:9100",
+        "compare_tasks": None,
+        "compare_retrieval": None,
+        "runs_dir": tmp_path / "runs",
+        "date": "2026-11-29",
+    }
+    values.update(overrides)
+    return argparse.Namespace(**values)
+
+
+def _tasks_report(completions):
+    tasks = [
+        {
+            "task_id": f"t{index}",
+            "run": 0,
+            "completed": done,
+            "expected_tools": ["s/a"] * (1 + index % 3),
+            "split": "hidden",
+            "group": None,
+        }
+        for index, done in enumerate(completions)
+    ]
+    mean = sum(completions) / len(completions)
+    return {
+        "model": "nemotron-3.5-lightning:30b",
+        "model_digest": "e6905fffe2e2abcdef",
+        "corpus_sha256": "558f349fc283abcdef",
+        "system_prompt": "p",
+        "overall": {"tasks": len(tasks), "completion": mean, "errors": 1},
+        "splits": {"hidden": {"tasks": len(tasks), "completion": mean}},
+        "groups": {"none": {"tasks": len(tasks), "completion": mean}},
+        "tasks": tasks,
+    }
+
+
+def _retrieval_report():
+    return {
+        "corpus_sha256": "558f349fc283abcdef",
+        "categories": {
+            "skill": {"queries": 33, "hit_at_1": 0.94, "ndcg": 0.98, "recall": 1.0, "mrr": 0.97}
+        },
+        "ladder": [{"level": 1, "cases": 40, "hit_at_1": 0.5}],
+        "items": [],
+    }
+
+
+def _metadata(uncommitted=0):
+    return {
+        "date": "2026-11-29",
+        "command": "uv run python scripts/brain_eval/run_baseline.py --name quick-check",
+        "commit": "abc1234",
+        "branch": "feat/x",
+        "uncommitted_changes": uncommitted,
+        "machine": "Windows-11, test CPU, 32 GB RAM, GPU: test GPU",
+        "ollama_version": "0.40.19",
+        "settings": {"temperature": 0.0, "prompt batch": 4096},
+        "durations": {"tasks": 11.8},
+    }
+
+
+class TestValidate:
+    def test_returns_the_dated_run_folder(self, tmp_path):
+        assert (
+            run_baseline._validate(_args(tmp_path)) == tmp_path / "runs" / "2026-11-29-quick-check"
+        )
+
+    def test_refuses_an_existing_folder(self, tmp_path):
+        (tmp_path / "runs" / "2026-11-29-quick-check").mkdir(parents=True)
+
+        with pytest.raises(run_baseline.BaselineError, match="already exists"):
+            run_baseline._validate(_args(tmp_path))
+
+    def test_refuses_skipping_everything(self, tmp_path):
+        with pytest.raises(run_baseline.BaselineError, match="Nothing to run"):
+            run_baseline._validate(_args(tmp_path, skip_retrieval=True, skip_tasks=True))
+
+    def test_loading_skills_needs_a_url(self, tmp_path):
+        with pytest.raises(run_baseline.BaselineError, match="skill-base-url"):
+            run_baseline._validate(_args(tmp_path, skip_load=False, skip_skills=False))
+
+    def test_missing_credentials_are_named(self, tmp_path):
+        args = _args(tmp_path, client_credentials=tmp_path / "missing.json")
+
+        with pytest.raises(run_baseline.BaselineError, match="No client credentials"):
+            run_baseline._validate(args)
+
+
+class TestCommands:
+    def test_tasks_command_passes_the_run_settings(self, tmp_path):
+        command = run_baseline._tasks_command(
+            _args(tmp_path), Path("out.json"), Path("calls.jsonl")
+        )
+
+        joined = " ".join(command)
+        assert command[1].endswith("run_tasks.py")
+        for expected in ("--every 5", "--timeout 240", "--call-log calls.jsonl", "--arm B"):
+            assert expected in joined
+
+    def test_retrieval_command_skips_load_and_skills_when_asked(self, tmp_path):
+        command = run_baseline._retrieval_command(_args(tmp_path), Path("out.json"))
+
+        assert "--skip-load" in command
+        assert "--skip-skills" in command
+        assert "--client-credentials" in command
+
+    def test_retrieval_command_passes_the_skill_url(self, tmp_path):
+        args = _args(tmp_path, skip_skills=False, skill_base_url="https://example.test/skills")
+
+        command = run_baseline._retrieval_command(args, Path("out.json"))
+
+        assert command[command.index("--skill-base-url") + 1] == "https://example.test/skills"
+
+
+class TestRenderRunMd:
+    def test_records_setup_and_both_result_sections(self):
+        text = run_baseline.render_run_md(
+            "2026-11-29-quick-check", _metadata(), _retrieval_report(), _tasks_report([1, 0, 1]), []
+        )
+
+        assert text.startswith("# 2026-11-29-quick-check\n")
+        assert "`feat/x` at `abc1234`" in text
+        assert "| Ollama | 0.40.19 |" in text
+        assert "| skill | 33 | 0.94 |" in text
+        assert "| All | 3 | 0.67 |" in text
+        assert "digest `e6905fffe2e2`" in text
+        assert "uv run python scripts/brain_eval/run_baseline.py --name quick-check" in text
+
+    def test_flags_uncommitted_changes(self):
+        text = run_baseline.render_run_md(
+            "r", _metadata(uncommitted=3), None, _tasks_report([1]), []
+        )
+
+        assert "with 3 uncommitted file changes" in text
+
+    def test_leaves_out_skipped_steps(self):
+        text = run_baseline.render_run_md("r", _metadata(), None, _tasks_report([1]), [])
+
+        assert "### Retrieval" not in text
+        assert "### Whole tasks" in text
+
+
+def test_comparison_is_rendered_against_a_filed_baseline(tmp_path):
+    baseline_dir = tmp_path / "2026-11-28-base"
+    baseline_dir.mkdir()
+    (baseline_dir / "report.json").write_text(json.dumps(_tasks_report([0, 0, 1])))
+    args = _args(tmp_path, compare_tasks=baseline_dir / "report.json")
+
+    [table] = run_baseline._comparisons(args, None, _tasks_report([1, 0, 1]))
+
+    assert "A = 2026-11-28-base" in table
+    assert "B = quick-check" in table
+
+
+def test_each_comparison_is_headed_by_its_kind():
+    tables = ["retrieval on ndcg: B = x, A = y", "tasks on completed: B = x, A = y"]
+
+    text = run_baseline.render_run_md("r", _metadata(), None, _tasks_report([1]), tables)
+
+    assert "### Comparison, retrieval" in text
+    assert "### Comparison, tasks" in text

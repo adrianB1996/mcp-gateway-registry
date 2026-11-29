@@ -56,6 +56,21 @@ class TestSelectTasks:
         ids = [t.id for t in corpus.tasks[:3]]
         assert [t.id for t in select_tasks(corpus, task_ids=ids, limit=2)] == ids[:2]
 
+    def test_every_takes_a_fixed_stride_of_the_whole_corpus(self, corpus):
+        quick = select_tasks(corpus, every=5)
+
+        assert [t.id for t in quick] == [t.id for t in corpus.tasks[::5]]
+        assert len({t.domain for t in quick}) == len({t.domain for t in corpus.tasks})
+
+    def test_every_keeps_the_same_tasks_when_a_split_is_chosen(self, corpus):
+        quick_ids = {t.id for t in select_tasks(corpus, every=5)}
+
+        assert {t.id for t in select_tasks(corpus, "hidden", every=5)} <= quick_ids
+
+    def test_every_below_one_is_refused(self, corpus):
+        with pytest.raises(ValueError, match="every must be at least 1"):
+            select_tasks(corpus, every=0)
+
     def test_unknown_task_id_is_refused(self, corpus):
         with pytest.raises(ValueError, match="Not in the corpus: nope"):
             select_tasks(corpus, task_ids=["nope"])

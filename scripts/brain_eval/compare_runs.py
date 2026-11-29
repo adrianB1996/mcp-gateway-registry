@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Compare two eval reports item by item, with a paired confidence interval.
+
+Takes two reports of the same kind, from ``run_tasks.py`` (whole tasks) or
+``run_retrieval.py`` (lookups), pairs them on the items both contain, and
+prints how much the second run differs from the first: the mean difference, a
+paired bootstrap 95% interval, how many items each run won, and the same
+figures for each slice (expected tool count and split for tasks, category for
+lookups).
+
+Pairing is what makes small runs informative: each item is compared with
+itself, so item difficulty cancels out. Two runs are only comparable on the
+same corpus, and whole-task runs only on the same model; the script warns when
+they differ.
+
+Usage:
+    # Did the change help? Baseline first, candidate second.
+    uv run python scripts/brain_eval/compare_runs.py \\
+        evaluations/knowledge-graph-search/runs/2026-11-29-tasks-arm-a-nemotron/report.json \\
+        candidate.json
+
+    # Retrieval reports, scored on top-1 hits instead of NDCG
+    uv run python scripts/brain_eval/compare_runs.py base.json new.json --metric hit_at_1
+"""
+
+import argparse
+import json
+import logging
+import statistics
+import sys
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from brain_eval.metrics import paired_bootstrap  # noqa: E402
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s,p%(process)s,{%(filename)s:%(lineno)d},%(levelname)s,%(message)s",
+)
+logger = logging.getLogger(__name__)
+
+TASK_METRICS: tuple[str, ...] = ("completed",)
+RETRIEVAL_METRICS: tuple[str, ...] = ("ndcg", "recall", "reciprocal_rank", "hit_at_1")
+
+
+class CompareError(ValueError):
+    """The two reports cannot be compared."""
+
+
+class SliceComparison(BaseModel):
+    """Paired comparison over one slice of the shared items."""
+
+    name: str
+    n: int
+    mean_a: float
+    mean_b: float
+    difference: float
+    ci_low: float
+    ci_high: float
+    wins_b: int
+    wins_a: int
+
+
+class Comparison(BaseModel):
+    """Everything compare_runs reports for two runs."""
+
+    kind: str
+    metric: str
+    label_a: str
+    label_b: str
+    only_in_a: int
+    only_in_b: int
+    warnings: list[str]
+    overall: SliceComparison
+    slices: dict[str, list[SliceComparison]]
+
+
+def report_kind(
+    report: dict[str, Any],
+) -> str:
+    """Return "tasks" or "retrieval" from a report's shape.
+
+    Raises:
+        CompareError: The JSON is neither kind of report.
+    """
+    if "tasks" in report and "overall" in report:
+        return "tasks"
+    if "items" in report and "categories" in report:
+        return "retrieval"
+    raise CompareError("Not a run_tasks.py or run_retrieval.py report")
+
+
+def _task_scores(
+    report: dict[str, Any],
+    metric: str,
+) -> dict[str, tuple[float, dict[str, str]]]:
+    """Map task id to its score (the mean over repeats) and its slice labels."""
+    runs: dict[str, list[float]] = defaultdict(list)
+    labels: dict[str, dict[str, str]] = {}
+    for task in report["tasks"]:
+        runs[task["task_id"]].append(float(task[metric]))
+        labels[task["task_id"]] = {
+            "expected tools": str(len(task["expected_tools"])),
+            "split": task["split"],
+        }
+    return {
+        task_id: (statistics.fmean(values), labels[task_id]) for task_id, values in runs.items()
+    }
+
+
+def _retrieval_scores(
+    report: dict[str, Any],
+    metric: str,
+) -> dict[str, tuple[float, dict[str, str]]]:
+    """Map lookup id to its score and its category."""
+    return {
+        item["id"]: (float(item["scores"][metric]), {"category": item["category"]})
+        for item in report["items"]
+    }
+
+
+def _warnings(
+    kind: str,
+    a: dict[str, Any],
+    b: dict[str, Any],
+) -> list[str]:
+    """Name the settings that make two runs not comparable."""
+    found = []
+    if a.get("corpus_sha256") != b.get("corpus_sha256"):
+        found.append("The runs used different corpus files")
+    if kind == "tasks":
+        if (a.get("model"), a.get("model_digest")) != (b.get("model"), b.get("model_digest")):
+            found.append(
+                f"The runs used different models: {a.get('model')} and {b.get('model')}. "
+                "That compares models, not search"
+            )
+        if a.get("system_prompt") != b.get("system_prompt"):
+            found.append("The runs used different system prompts")
+    return found
+
+
+def _slice(
+    name: str,
+    ids: list[str],
+    scores_a: dict[str, float],
+    scores_b: dict[str, float],
+) -> SliceComparison:
+    """Compare the two runs on one set of shared item ids."""
+    a = [scores_a[item] for item in ids]
+    b = [scores_b[item] for item in ids]
+    paired = paired_bootstrap(a, b)
+    return SliceComparison(
+        name=name,
+        n=len(ids),
+        mean_a=round(paired.mean_a, 4),
+        mean_b=round(paired.mean_b, 4),
+        difference=round(paired.mean_difference, 4),
+        ci_low=round(paired.ci_low, 4),
+        ci_high=round(paired.ci_high, 4),
+        wins_b=sum(1 for x, y in zip(a, b, strict=True) if y > x),
+        wins_a=sum(1 for x, y in zip(a, b, strict=True) if x > y),
+    )
+
+
+def compare(
+    a: dict[str, Any],
+    b: dict[str, Any],
+    metric: str | None = None,
+    label_a: str = "A",
+    label_b: str = "B",
+) -> Comparison:
+    """Compare run b against run a on the items both contain.
+
+    Args:
+        a: The baseline report.
+        b: The candidate report.
+        metric: Score to compare. Defaults to "completed" for tasks and
+            "ndcg" for lookups.
+        label_a: Name for run a in the output.
+        label_b: Name for run b in the output.
+
+    Returns:
+        The overall and per-slice comparison, with any comparability warnings.
+
+    Raises:
+        CompareError: The reports are of different kinds, the metric does not
+            apply, or they share no items.
+    """
+    kind = report_kind(a)
+    if report_kind(b) != kind:
+        raise CompareError("One report is whole tasks and the other is retrieval")
+    allowed = TASK_METRICS if kind == "tasks" else RETRIEVAL_METRICS
+    metric = metric or allowed[0]
+    if metric not in allowed:
+        raise CompareError(f"Metric '{metric}' does not apply to {kind}; use one of {allowed}")
+    extract = _task_scores if kind == "tasks" else _retrieval_scores
+    items_a, items_b = extract(a, metric), extract(b, metric)
+    shared = [item for item in items_a if item in items_b]
+    if not shared:
+        raise CompareError("The reports share no items")
+    scores_a = {item: items_a[item][0] for item in shared}
+    scores_b = {item: items_b[item][0] for item in shared}
+    groups: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for item in shared:
+        for dimension, value in items_a[item][1].items():
+            groups[dimension][value].append(item)
+    slices = {
+        dimension: [_slice(value, ids, scores_a, scores_b) for value, ids in sorted(values.items())]
+        for dimension, values in groups.items()
+    }
+    return Comparison(
+        kind=kind,
+        metric=metric,
+        label_a=label_a,
+        label_b=label_b,
+        only_in_a=len(items_a) - len(shared),
+        only_in_b=len(items_b) - len(shared),
+        warnings=_warnings(kind, a, b),
+        overall=_slice("all", shared, scores_a, scores_b),
+        slices=slices,
+    )
+
+
+def format_comparison(
+    result: Comparison,
+) -> str:
+    """Render a comparison as a plain-text table."""
+    lines = [f"{result.kind} on {result.metric}: B = {result.label_b}, A = {result.label_a}"]
+    lines += [f"WARNING: {warning}" for warning in result.warnings]
+    if result.only_in_a or result.only_in_b:
+        lines.append(
+            f"Unpaired items left out: {result.only_in_a} only in A, {result.only_in_b} only in B"
+        )
+    header = f"{'slice':<22}{'n':>5}{'A':>8}{'B':>8}{'B - A':>9}  {'95% interval':<18}{'B wins':>7}{'A wins':>7}"
+    lines += ["", header]
+
+    def row(item: SliceComparison, indent: str = "") -> str:
+        interval = f"[{item.ci_low:+.3f}, {item.ci_high:+.3f}]"
+        return (
+            f"{indent + item.name:<22}{item.n:>5}{item.mean_a:>8.3f}{item.mean_b:>8.3f}"
+            f"{item.difference:>+9.3f}  {interval:<18}{item.wins_b:>7}{item.wins_a:>7}"
+        )
+
+    lines.append(row(result.overall))
+    for dimension, items in result.slices.items():
+        lines.append(f"{dimension}:")
+        lines += [row(item, "  ") for item in items]
+    return "\n".join(lines)
+
+
+def _label(
+    path: Path,
+) -> str:
+    """Name a run by its folder for evaluations/.../report.json, else by its file name."""
+    return path.parent.name if path.name == "report.json" else path.stem
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Compare two eval reports item by item, with a paired 95% interval.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples:
+  uv run python scripts/brain_eval/compare_runs.py baseline.json candidate.json
+  uv run python scripts/brain_eval/compare_runs.py base.json new.json --metric hit_at_1 --json
+""",
+    )
+    parser.add_argument("baseline", type=Path, help="Report for run A, the baseline")
+    parser.add_argument("candidate", type=Path, help="Report for run B, compared against A")
+    parser.add_argument(
+        "--metric",
+        default=None,
+        help=f"Score to compare: {', '.join(TASK_METRICS)} for tasks (default), "
+        f"{', '.join(RETRIEVAL_METRICS)} for retrieval (default ndcg)",
+    )
+    parser.add_argument("--json", action="store_true", help="Print JSON instead of a table")
+    return parser.parse_args()
+
+
+def main() -> int:
+    """Load both reports, compare them, print the result; return the exit code."""
+    args = _parse_args()
+    try:
+        a = json.loads(args.baseline.read_text(encoding="utf-8"))
+        b = json.loads(args.candidate.read_text(encoding="utf-8"))
+        result = compare(a, b, args.metric, _label(args.baseline), _label(args.candidate))
+    except (OSError, json.JSONDecodeError, CompareError) as error:
+        logger.error(str(error))
+        return 1
+    print(result.model_dump_json(indent=2) if args.json else format_comparison(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
