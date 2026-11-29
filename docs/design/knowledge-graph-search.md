@@ -435,7 +435,7 @@ Each phase's final run repeats on Claude Opus 5.5 (`claude-opus-5-5`). A strong 
 
 ### Where Phase 0 stands
 
-Updated 2026-11-29. Phase 0 was built on `feat/brain-eval-task-runner`; Phase 1 continues on `feat/brain-phase1-improved-search`, which merges upstream `main`. Every run below is filed, with its report and how it was produced, in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), and runs are compared with `scripts/brain_eval/compare_runs.py`. What each run taught us is in [eval_docs/knowledge-graph-search/findings-log.md](../../eval_docs/knowledge-graph-search/findings-log.md).
+Updated 2026-11-29. The evaluation tooling and arm A results are on `feat/brain-eval`, based on upstream `main`; it supersedes `feat/brain-eval-task-runner`, where Phase 0 started. Phase 1 branches from it as `feat/brain-phase1-improved-search`. Fixes to the eval tooling go on `feat/brain-eval` first and are merged into the Phase 1 branch. Every run below is filed, with its report and how it was produced, in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), and runs are compared with `scripts/brain_eval/compare_runs.py`. What each run taught us is in [eval_docs/knowledge-graph-search/findings-log.md](../../eval_docs/knowledge-graph-search/findings-log.md).
 
 | Piece | State |
 |---|---|

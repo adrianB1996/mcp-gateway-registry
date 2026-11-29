@@ -2,6 +2,10 @@
 
 Kept current as the work goes on; the final merge request description is written from this. Updated 2026-11-29: Phase 0 done, arm A re-run on the merged Phase 1 base.
 
+## Branch
+
+`feat/brain-eval`, based on upstream `main`. It supersedes `feat/brain-eval-task-runner`.
+
 ## Title
 
 Knowledge-graph search: Phase 0 eval tooling and baselines
