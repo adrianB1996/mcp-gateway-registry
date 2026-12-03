@@ -4,7 +4,8 @@ What the evaluations taught us, written down as it happens. [evaluations/](../ev
 
 | Feature | Findings | Merge request draft |
 |---|---|---|
-| Knowledge-graph search | [findings-log.md](knowledge-graph-search/findings-log.md) | [merge-request-summary.md](knowledge-graph-search/merge-request-summary.md) |
+| Knowledge-graph search, eval tooling | [findings-log.md](knowledge-graph-search/findings-log.md) | [merge-request-summary.md](knowledge-graph-search/merge-request-summary.md) |
+| Knowledge-graph search, Phase 1a | same log | [merge-request-phase1.md](knowledge-graph-search/merge-request-phase1.md) |
 
 ## How to write a finding
 

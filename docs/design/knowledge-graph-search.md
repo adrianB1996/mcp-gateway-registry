@@ -2,7 +2,7 @@
 
 A plan for a registry that learns from its own use. Every search records the goal, the gateway sees which tools and skills the caller then used, and the next search for a similar goal gets those back as "worked before".
 
-- Status: Phase 0 done; Phase 1 under way. The corpus, fake MCP servers, retrieval harness, whole-task runner, metrics and pilot measurement script are in [`scripts/brain_eval/`](../../scripts/brain_eval/README.md), and `agents/agent.py` has an Ollama provider. Arm A has run on `nemotron-3.5-lightning:30b`, first on upstream's prebuilt images and again on the Phase 1 base built locally from upstream `main`, with the same results. The Phase 1 change is next. See [Where Phase 0 stands](#where-phase-0-stands) and [Phase 1 plan](#phase-1-plan).
+- Status: Phase 0 done; Phase 1 under way. The corpus, fake MCP servers, retrieval harness, whole-task runner, metrics and pilot measurement script are in [`scripts/brain_eval/`](../../scripts/brain_eval/README.md), and `agents/agent.py` has an Ollama provider. Arm A has run on `nemotron-3.5-lightning:30b`, first on upstream's prebuilt images and again on the Phase 1 base built locally from upstream `main`, with the same results. Phase 1a, per-tool search documents, is built and measured as arm B: it closes the tool retrieval gap at every scale (a tool described in a user's words comes first 85% of the time, against 33%) but does not change whole-task completion, because the agent's misses are unnamed steps of multi-step goals. See [What Phase 1a achieved, and what it led to](#what-phase-1a-achieved-and-what-it-led-to). The eval agent is now a generic client of the gateway's own MCP tools, since the gateway serves clients that cannot be changed; once the fake servers returned realistic data, it gave the same answer as the legacy agent: arm B 0.662 against arm A 0.644, within noise. Phase 2 goes ahead, measured against that arm B run. See [Where Phase 0 stands](#where-phase-0-stands) and [Phase 1 plan](#phase-1-plan).
 - Phase 0 to 3 run on a local Docker Compose stack with one consumer GPU (the local machine has a 12 GB RTX 4070). No deployment with real users exists yet, so the question of whether people repeat goals waits for the pilot (see Phases).
 - Written against commit `3128817` of this fork of `agentic-community/mcp-gateway-registry`. The work stays in the fork for now.
 - Code references were re-checked on 2026-11-11.
@@ -380,7 +380,7 @@ No deployment with real users exists yet. A local stack only records the test te
 
 `tests/fixtures/search_dataset/` holds a README and no data. The benchmark's queries and ground truth were generated from one deployment's content and never committed, so nobody can reproduce its numbers from the repository. Phase 0 builds a synthetic corpus of fake servers, tools and skills with its own ground truth, commits it under `tests/fixtures/brain_eval/`, and measures today's search on it. Those numbers become the baseline. The 0.186 figure stays a description of one deployment.
 
-Fake MCP servers answer with canned results and record every call. A program checks whether the recorded calls match the expected tools and arguments.
+Fake MCP servers record every call and answer with small, deterministic results shaped like real ones: a read returns records of the server's item type, and a write returns a confirmation with a reference. An agent that asks a question needs an answer to stop on; bare acknowledgements made the gateway client loop (finding 31). A program checks whether the recorded calls match the expected tools and arguments.
 
 ### Arms
 
@@ -531,16 +531,49 @@ The work starts from upstream `main`, not from this branch. The arm A baseline r
 
 What arm B has to show, each as a paired comparison filed under `evaluations/knowledge-graph-search/`:
 
-| Test | Arm A | Target for arm B |
-|---|---|---|
-| Tool capability top-1, core corpus | 0.33 | Clearly higher, with the paired interval above zero |
-| Collision cases where the right copy is missing | 19 of 40 | Few or none, since server context now separates the copies |
-| Every other lookup category | see the baseline | No more than 0.03 NDCG@10 lower |
-| The same tests at 1,000 and 10,000 tools | Tool capability NDCG@10 0.64 and 0.61, top-1 0.33; ladder 0.47 at level 25, 0.45 to 0.47 at 50 | The same targets, and no larger drop from core to scale than arm A shows |
-| Whole-task completion, `nemotron-3.5-lightning` | 0.64 | Higher, with the paired interval above zero and the gain above the 0.02 rerun noise |
-| Search latency and index time at 10,000 tools | not measured | Reported; one vector per tool takes the 10,000-tool corpus from 1,252 entries to about 11,000 |
+| Test | Arm A | Target for arm B | Arm B, Phase 1a |
+|---|---|---|---|
+| Tool capability top-1, core corpus | 0.33 | Clearly higher, with the paired interval above zero | Met: 0.85; NDCG@10 +0.21 (interval +0.12 to +0.30) |
+| Collision cases where the right copy is missing | 20 of 40 (19 on the prebuilt images) | Few or none, since server context now separates the copies | Met: 2 of 40; ranked first in 30, against 19 |
+| Every other lookup category | see the baseline | No more than 0.03 NDCG@10 lower | Met: server purpose and skill identical, tool name +0.004 |
+| The same tests at 1,000 and 10,000 tools | Tool capability NDCG@10 0.64 and 0.61, top-1 0.33; ladder 0.47 at level 25, 0.45 to 0.47 at 50 | The same targets, and no larger drop from core to scale than arm A shows | Met: NDCG@10 0.90 and 0.84, top-1 0.85 and 0.76; right copy missing in 2 and 3 of 40; ladder 0.75 and 0.93 at level 50 |
+| Whole-task completion, `nemotron-3.5-lightning` | 0.64 | Higher, with the paired interval above zero and the gain above the 0.02 rerun noise | Not met: 0.649 (interval -0.04 to +0.06); with the gateway client 0.662 against 0.644 (interval -0.03 to +0.07); see below |
+| Search latency and index time at 10,000 tools | not measured | Reported; one vector per tool takes the 10,000-tool corpus from 1,252 entries to about 11,000 | Loading the 10,000-tool corpus took about two minutes longer (tool embeddings); 45 agent tasks took the same time on MongoDB CE. Not measured on DocumentDB |
 
-If arm B leads the agent to the right tools on nine of ten hidden tasks, Phase 2 has no gap to close, as set out below.
+#### What Phase 1a achieved, and what it led to
+
+**Search got much better at finding tools.** Each change below is a paired comparison on the same build ([finding 25](../../eval_docs/knowledge-graph-search/findings-log.md#25-per-tool-documents-fix-the-retrieval-gap-at-every-scale)).
+
+- A tool described in a user's own words, such as "refund a duplicate charge", now comes first 85% of the time, against 33%. At 10,000 tools it comes first 76% of the time, against 33%, and NDCG@10 rises from 0.61 to 0.84.
+- When several servers have a tool with the same generic name, such as `search`, the right server's copy used to be missing from the results in 20 of 40 cases. It is now missing in 2, and ranks first in 30, against 19.
+- Nothing else got worse: server purpose and skill lookups score the same, tool name lookups 0.004 higher.
+- It costs about two more minutes of indexing at 10,000 tools, and agent tasks take the same time.
+
+**Agents did not finish more tasks.** Two different eval agents agree, so the result does not depend on how the agent is built ([finding 32](../../eval_docs/knowledge-graph-search/findings-log.md#32-with-realistic-data-the-gateway-client-runs-are-the-baseline-and-phase-1a-still-does-not-move-completion)):
+
+| Eval agent | Arm A | Arm B | Paired difference |
+|---|---|---|---|
+| Legacy agent, task-focused prompt | 0.640 | 0.649 | +0.009 (interval -0.04 to +0.06) |
+| Generic gateway client, neutral prompt | 0.644 | 0.662 | +0.018 (interval -0.027 to +0.068) |
+| Same, clean completion | 0.626 | 0.644 | +0.018 (interval -0.032 to +0.068) |
+
+Any gain sits in tasks with one tool (0.786 to 0.825 with the gateway client). Tasks that need three tools complete 28% of the time on both arms.
+
+**Why the retrieval gain did not reach the tasks** ([finding 26](../../eval_docs/knowledge-graph-search/findings-log.md#26-the-retrieval-gain-does-not-reach-the-agent), [agent view replay](../../evaluations/knowledge-graph-search/runs/2026-11-30-agent-view-replay/run.md)):
+
+1. The agent's own queries were already good enough. It writes short queries close to a tool's purpose, which today's search handled: it saw every expected tool on 76% of tasks with arm A and 81% with arm B. The lookups that scored 0.33 use a user's wording, which agents seldom send.
+2. The misses are steps the request never names. "Close the books for October" needs a trial balance, a reconciliation and a period lock; the agent searches for closing the books, finds one tool and never asks for the others. Search cannot return a result for a query nobody makes. Only 31% of three-tool tasks show the agent every tool it needs, on both arms.
+3. The skills in the corpus describe those steps, and the gateway client fetched one on about 40 tasks a run without being told to, as a real client can. Three-tool tasks still complete 28% of the time on both arms.
+
+**Is it worth doing? Yes, for search; not as a way to raise task completion.**
+
+- Phase 1a stays. It removes a real failure, the wrong server's copy of a tool, at little cost and with no loss elsewhere. That failure probably matters more on a real deployment, where many servers overlap, than on this corpus, whose filler servers are off-topic ([finding 24](../../eval_docs/knowledge-graph-search/findings-log.md#24-scale-barely-hurts-todays-search-on-this-corpus)).
+- It narrows the problem. Finding a tool once the agent knows it needs one is solved; knowing which tools a goal involves is not. That is Phase 2's job: remember which tools were used together for similar goals, and return them together when someone searches for the first one.
+- The stop rule does not fire. Arm B shows every expected tool on 73% of hidden tasks (arm A 69%), below the nine in ten that would leave Phase 2 nothing to do. Phase 2 (arm C) is measured against [gateway-realistic-arm-b](../../evaluations/knowledge-graph-search/runs/2026-12-03-gateway-realistic-arm-b/run.md) with the gateway client, and the test that matters is whether three-tool tasks rise well above 28%.
+
+Every improvement has to come from the gateway, because the gateway serves clients that cannot be changed, such as Claude, ChatGPT and Copilot. The eval agent therefore sees what those clients see: the gateway's own tools, descriptions and server instructions, with a neutral prompt ([finding 29](../../eval_docs/knowledge-graph-search/findings-log.md#29-improvements-must-come-from-the-gateway-not-the-agent)). The DocumentDB path is unit-tested; one run against a real DocumentDB is due before Phase 1 goes upstream ([finding 28](../../eval_docs/knowledge-graph-search/findings-log.md#28-the-documentdb-search-path-is-unit-tested-not-measured)).
+
+Phase 1b, skill bodies in the skill index, is set apart: the registry does not store a URL-registered skill's body, skill lookups already score NDCG@10 0.98, and clients already read a skill's body through `get_skill_content` once search has found it.
 
 Phases 0 and 1 are the first release. They help every user of search, need none of the brain, and can go upstream. Each later phase is built only if the one before it passed.
 
