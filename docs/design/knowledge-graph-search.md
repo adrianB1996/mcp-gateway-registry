@@ -147,6 +147,8 @@ When search returns many near-identical tools and `worked_before` is empty, the 
 | The caller searched again | a second search from the same caller within a few minutes, with a query vector close to the first | the first answer probably did not help |
 | A report arrived | `report_outcome` from the agent, or a thumbs up or down from the user | what the agent or the user says happened |
 
+On the local eval stack these records exist for every call made through the gateway, `search_registry` and `get_skill_content` included: each names the caller (`identity.username`), the server path, the tool and the time. That is everything the time-window match below needs. The query itself is not in the record, so the search record the registry writes supplies it.
+
 Three limits follow from the code:
 
 - The audit record cannot say whether a call worked. The auth server writes it before nginx forwards the request, with the status fixed to `success`. It proves the call was allowed.
@@ -154,6 +156,14 @@ Three limits follow from the code:
 - Nothing in a tool call names the search that led to it. The job matches by caller and time: a call belongs to the caller's most recent search, until their next search for a different goal or until `BRAIN_REPORT_WINDOW_MINUTES` passes. That match is approximate when one caller runs two tasks at once.
 
 Learning needs to know who the caller is. If agents reach the gateway with one shared service token, every user's calls look like one caller's and the match mixes their tasks. The brain learns nothing from a caller whose token names no user. Deployments that want it need user tokens or on-behalf-of exchange (`docs/obo-token-exchange.md`).
+
+### Clients we cannot change
+
+The gateway serves clients such as Claude, ChatGPT and Copilot, whose prompts and behaviour nobody here controls ([finding 29](../../eval_docs/knowledge-graph-search/findings-log.md#29-improvements-must-come-from-the-gateway-not-the-agent)). The gateway controls its own tools, their descriptions, its server instructions and what `search_registry` returns, and nothing else. Three consequences shape the brain:
+
+1. **Learning works with no reports at all.** The brain learns first from what the gateway observes: a search, then the skill loads and tool calls the same caller makes before searching for something else. Reports, described below, sharpen that signal when a client sends them, and the brain never depends on one arriving.
+2. **The brain speaks only through `search_registry`'s answer.** `worked_before` sits in the response the client already reads. Whether a client uses it is what arm C measures; nothing tells the client to.
+3. **`report_outcome` and `previous` are offered, not required.** They are gateway tools and arguments, so a client may use them, and the eval records how often the generic gateway client does. Phase 2 passes or fails on observed behaviour alone.
 
 ### Reporting success
 
@@ -187,13 +197,13 @@ The brain does not take a report on trust:
 - Reports carry different weight. A user's counts most, then an agent's failure, then an agent's success, because agents overstate success far more often than they invent failure. The eval sets the weights.
 - `no_backend_account`, `missing_access` and `tool_error` change no counts, because the choice of tool was not at fault.
 
-When no report arrives, the brain falls back to what it saw. A skill load or tool calls after a search, with no repeat search, count as a weak success. A repeat search counts as a weak failure.
+Without a report, which is the common case, the brain uses what it saw. A skill load or tool calls after a search, with no repeat search for the same goal, count as a success. A repeat search counts as a failure. These inferred outcomes are the main signal; reports only adjust them.
 
 ### Personal memory
 
 Each search writes a search record: the caller, the query's vector, what search showed, and later what the caller used and how it ended. At the next search the registry loads that caller's records, compares vectors in the process, and returns the closest ones that led somewhere under `"scope": "you"`.
 
-A reported success shows up in the caller's own results after one occurrence. A success the brain only inferred from the time-window match shows up after `BRAIN_INFERRED_MIN_OBS` similar searches led to the same tool, because one inferred match may be a coincidence.
+A reported success shows up in the caller's own results after one occurrence. A success the brain only inferred from the time-window match shows up after `BRAIN_INFERRED_MIN_OBS` similar searches led to the same tools, because one inferred match may be a coincidence. Since most clients will never report, this is how personal memory usually fills, and the eval sets `BRAIN_INFERRED_MIN_OBS` from the tuning tasks.
 
 Personal memory needs no curation and no other users, and one user's history never reaches anyone else. It is the first thing built.
 
@@ -428,7 +438,7 @@ Each phase's final run repeats on Claude Opus 5.5 (`claude-opus-5-5`). A strong 
 |---|---|---|
 | 0 | The frozen corpus, the fake MCP servers, the harness, on a local stack | One command reproduces the baseline from the repository |
 | 1 | Improved search: a vector per tool with server context, skill bodies in the skill index, tool annotations kept (#1818) | Measured on every test, and offered upstream |
-| 2 | Personal memory: `search_id`, search records, the matching half of the daily job, `report_outcome` and `previous`, `worked_before` for the caller's own history, the feedback page | Goals 1 to 4 hold for arm C |
+| 2 | Personal memory: search records, matching a caller's searches to the skill loads and tool calls that follow, `worked_before` for the caller's own history; then `search_id`, `report_outcome`, `previous` and the feedback page as optional extras | Goals 1 to 4 hold for arm C with the generic gateway client, on observed behaviour alone |
 | 3 | Shared use cases, behind `BRAIN_SHARED_ENABLED`: the joining, merging and retiring half of the daily job, the graph snapshot with its version number, the use case editor and the reporting page | Arm D beats arm C on another user's goal, loses nothing elsewhere, and passes the duplicates, hand-made and poisoning tests |
 | Pilot | A small group of real users works through the gateway for about two weeks with the brain off, and `measure_deployment.py` runs on their audit records | The report shows callers repeating tool sets, alone and across users |
 | 4 | `BRAIN_ENABLED` defaults to on | Goals 1 to 4 hold on the final Claude runs, and the pilot passed |
