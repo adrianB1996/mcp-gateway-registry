@@ -10,7 +10,7 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 4. **Improvements must come from the gateway** ([29](#29-improvements-must-come-from-the-gateway-not-the-agent)). Claude, ChatGPT and Copilot cannot be given new tools or prompts, so the eval agent sees only the gateway's own tools and instructions.
 5. **The eval is trustworthy within about 0.02** ([22](#22-the-eval-reproduces-outcomes-not-paths)), now scores unrequested changes as well as completion ([30](#30-completion-ignores-unrequested-changes-clean-completion-counts-them)), and needed realistic fake data before the gateway client could be measured ([31](#31-the-gateway-client-loops-on-the-fake-servers-empty-answers)).
 
-**Is Phase 1a worth doing?** Yes, for search, though not as a way to raise task completion. It removes a real failure, the wrong server's copy of a tool, at little cost and with no loss elsewhere. That failure probably matters more on a real deployment, where servers overlap, than on this corpus ([24](#24-scale-barely-hurts-todays-search-on-this-corpus)). It also shows where the remaining gap is: knowing which tools a goal involves. That is Phase 2's job, and Phase 2 is judged on whether three-tool tasks rise well above 28%.
+**Is Phase 1a worth doing?** Yes, for search, though not as a way to raise task completion. It removes a real failure, the wrong server's copy of a tool, at little cost and with no loss elsewhere. That failure probably matters more on a real deployment, where servers overlap, than on this corpus ([24](#24-scale-barely-hurts-todays-search-on-this-corpus)). It also shows where the remaining gap is: knowing which tools a goal involves. That is Phase 2's job. Memory only helps with goals pursued before, so Phase 2 is judged on hidden tasks whose goal appeared in tuning, and the corpus has too few multi-step ones to measure it yet ([33](#33-too-few-hidden-tasks-repeat-a-multi-step-goal-to-measure-phase-2)).
 
 ## Index
 
@@ -48,6 +48,7 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 | 30 | Completion ignores unrequested changes; clean completion counts them | Fixed |
 | 31 | The gateway client loops on the fake servers' empty answers | Mostly fixed |
 | 32 | With realistic data, the gateway-client runs are the baseline, and Phase 1a still does not move completion | Recorded |
+| 33 | Too few hidden tasks repeat a multi-step goal to measure Phase 2 | Open |
 
 ---
 
@@ -304,7 +305,15 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 
 - **Found**: with the realistic fake servers, the generic gateway client completed 0.644 of the 222 tasks on arm A and 0.662 on arm B (paired +0.018, interval -0.027 to +0.068; 16 tasks better, 12 worse). Clean completion moved the same way, 0.626 to 0.644 (interval -0.032 to +0.068). Single-tool tasks gained most (0.786 to 0.825, interval -0.016 to +0.103); two-tool tasks fell slightly and three-tool tasks did not move (0.282 on both). Hidden tasks barely moved (+0.008). The legacy agent gave the same picture: +0.009, interval -0.04 to +0.06.
 - **Evidence**: [gateway-realistic-arm-a](../../evaluations/knowledge-graph-search/runs/2026-12-03-gateway-realistic-arm-a/run.md), [gateway-realistic-arm-b](../../evaluations/knowledge-graph-search/runs/2026-12-03-gateway-realistic-arm-b/run.md).
-- **So what**: two agents with different prompts and different tools agree, so the result does not depend on how the agent was built. Phase 1a's retrieval gain shows up, if at all, on tasks with one named step; it does not help multi-step goals, where the agent never searches for the unnamed steps ([finding 26](#26-the-retrieval-gain-does-not-reach-the-agent)). That is the gap Phase 2's memory targets. Three-tool tasks complete 28% of the time on both arms, which leaves Phase 2 plenty of room to show a gain. These two runs replace the 2026-11-30 gateway runs as the baseline Phase 2 is measured against.
+- **So what**: two agents with different prompts and different tools agree, so the result does not depend on how the agent was built. Phase 1a's retrieval gain shows up, if at all, on tasks with one named step; it does not help multi-step goals, where the agent never searches for the unnamed steps ([finding 26](#26-the-retrieval-gain-does-not-reach-the-agent)). That is the gap Phase 2's memory targets. Three-tool tasks complete 28% of the time on both arms, but memory can only help where the goal was pursued before (finding 33). These two runs replace the 2026-11-30 gateway runs as the baseline Phase 2 is measured against.
 - **Action**: measure Phase 2 (arm C) against [gateway-realistic-arm-b](../../evaluations/knowledge-graph-search/runs/2026-12-03-gateway-realistic-arm-b/run.md) with the gateway client. Keep Phase 1a: it closes the retrieval gap, costs about two minutes of indexing at 10,000 tools, and does not hurt completion.
 - **Status**: recorded.
+
+## 33. Too few hidden tasks repeat a multi-step goal to measure Phase 2
+
+- **Found**: personal memory can only help with a goal the caller pursued before, so Goal 1 is measured on hidden tasks whose goal appeared in the tuning tasks. The corpus has 49 such tasks out of 124 hidden ones, and only 15 need more than one tool (10 need two, 5 need three). Arm B with the gateway client already completes 0.71 of the 49 and 0.60 of the 15.
+- **Evidence**: the corpus's `goal_seen_in_tuning` flags; [gateway-realistic-arm-b](../../evaluations/knowledge-graph-search/runs/2026-12-03-gateway-realistic-arm-b/run.md).
+- **So what**: the multi-step goals are where memory should help, since those are the steps the agent never asks for, but a paired test on 15 tasks can only show a gain of several tasks with almost no losses. Earlier summaries that judged Phase 2 on all three-tool tasks overstated what it can show: only 5 of the 39 three-tool tasks are hidden tasks with a goal memory could have seen.
+- **Action**: before arm C runs, add multi-step goals that recur between the tuning and hidden splits, enough for about 50 hidden multi-tool tasks with a seen goal, and rerun arm B on the new corpus as Phase 2's baseline.
+- **Status**: open.
 
