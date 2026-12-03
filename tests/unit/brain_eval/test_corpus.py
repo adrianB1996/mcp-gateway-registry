@@ -159,6 +159,52 @@ class TestBuildCore:
         assert case.distractors == ["beta/get_item"]
 
 
+class TestRealServerTools:
+    def test_keeps_a_real_tool_name_and_its_schema_verbatim(self):
+        schema = {
+            "type": "object",
+            "properties": {"libraryName": {"type": "string", "description": "Name to look up"}},
+            "required": ["libraryName"],
+        }
+        server = _server("context7", generic=False)
+        server["tools"] = [
+            {
+                "name": "resolve-library-id",
+                "description": "Resolve a library name to an ID.",
+                "input_schema": schema,
+            }
+        ]
+        tools = ["context7/resolve-library-id"]
+        domain = _domain(servers=[server], goals=[_goal("g-one", tools), _goal("g-two", tools)])
+
+        tool = build_core([domain]).servers[0].tools[0]
+
+        assert tool.name == "resolve-library-id"
+        assert tool.input_schema == schema
+
+    @pytest.mark.parametrize("name", ["1st_tool", "has space", "slash/name"])
+    def test_rejects_a_tool_name_that_is_not_a_plain_identifier(self, name):
+        with pytest.raises(ValueError, match="letters, digits"):
+            _domain(servers=[_server("alpha", name)])
+
+    def test_accepts_near_duplicate_lookups(self):
+        domain = _domain(
+            servers=[_server("alpha", "do_thing")],
+            goals=[_goal("g-first", ["alpha/do_thing"]), _goal("g-second", ["alpha/do_thing"])],
+            lookups=[
+                {
+                    "query": "do the thing",
+                    "category": "near-duplicate",
+                    "expect": ["alpha/do_thing"],
+                }
+            ],
+        )
+
+        corpus = build_core([domain])
+
+        assert any(lookup.category == "near-duplicate" for lookup in corpus.lookups)
+
+
 class TestPadCorpus:
     def test_reaches_the_target_and_marks_filler_servers(self, two_goal_domain):
         core = build_core([two_goal_domain])

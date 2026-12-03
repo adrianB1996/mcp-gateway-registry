@@ -31,7 +31,10 @@ GRADE_ACCEPTABLE: int = 1
 
 # Lookup categories. Hand-written ones come from the domain files; the
 # generated ones are added by the builder.
-HAND_WRITTEN_CATEGORIES: frozenset[str] = frozenset({"tool-capability", "server-purpose", "skill"})
+# near-duplicate: lookups among real servers whose tools do the same job for different vendors.
+HAND_WRITTEN_CATEGORIES: frozenset[str] = frozenset(
+    {"tool-capability", "server-purpose", "skill", "near-duplicate"}
+)
 TOOL_NAME_CATEGORY: str = "tool-name"
 COLLISION_CATEGORY: str = "collision"
 
@@ -47,7 +50,8 @@ GENERIC_TOOLS: tuple[tuple[str, str, dict[str, str]], ...] = (
 )
 
 _SLUG = re.compile(r"^[a-z][a-z0-9-]*$")
-_TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+# Real servers use names such as resolve-library-id and aws___read_documentation.
+_TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 _JSON_TYPES: frozenset[str] = frozenset(
     {"string", "integer", "number", "boolean", "array", "object"}
 )
@@ -64,12 +68,16 @@ class ToolSpec(BaseModel):
     description: str = Field(min_length=10)
     params: dict[str, str] = Field(default_factory=dict)
     read_only: bool = True
+    input_schema: dict | None = Field(
+        default=None,
+        description="A real server's input schema, copied verbatim; overrides params",
+    )
 
     @field_validator("name")
     @classmethod
     def _check_name(cls, value: str) -> str:
         if not _TOOL_NAME.match(value):
-            raise ValueError(f"tool name '{value}' must be lower snake case")
+            raise ValueError(f"tool name '{value}' must use letters, digits, _ or -")
         return value
 
     @field_validator("params")
@@ -278,7 +286,7 @@ def _build_server(
             id=tool_id(spec.name, tool.name),
             name=tool.name,
             description=tool.description,
-            input_schema=_input_schema(tool.params),
+            input_schema=tool.input_schema or _input_schema(tool.params),
             read_only=tool.read_only,
         )
         for tool in spec.tools

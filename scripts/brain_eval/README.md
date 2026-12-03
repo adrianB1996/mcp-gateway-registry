@@ -147,7 +147,7 @@ uv run python scripts/brain_eval/run_tasks.py --arm A \
     --client-credentials .oauth-tokens/admin-bot.json --output tasks-A.json
 ```
 
-To compare models quickly, `--every 5` runs every fifth task of the corpus: 45 of 222 tasks, covering every domain, always the same set. Pass `--model` with any pulled Ollama model:
+To compare models quickly, `--every 5` runs every fifth task of the corpus: 57 of 284 tasks, covering every domain, always the same set. Pass `--model` with any pulled Ollama model:
 
 ```bash
 uv run python scripts/brain_eval/run_tasks.py --every 5 --model nemotron-3.5-lightning:30b \
@@ -178,24 +178,27 @@ Three limits apply:
 
 ## The corpus
 
-The corpus lives in `tests/fixtures/brain_eval/`. The hand-written part is in `domains/`, one YAML file per business domain. Each file defines its servers and their tools, its skills, its goals with three phrasings each, and lookup queries with their expected answers. Tasks come from the goals, so each task's correct tools are the tools its goal lists.
+The corpus lives in `tests/fixtures/brain_eval/`. The hand-written part is in `domains/`, one YAML file per business domain. Each file defines its servers and their tools, its skills, its goals with three or more phrasings each, and lookup queries with their expected answers. Tasks come from the goals, so each task's correct tools are the tools its goal lists.
+
+`12_developer_docs.yaml` holds six real public MCP servers that need no sign-in: Microsoft Learn, AWS Knowledge, Cloudflare Docs, DeepWiki, Context7 and GitMCP. Their tool names, descriptions and input schemas were copied verbatim from each server's `tools/list` on 2026-12-03; the file's header lists the URLs. Several of them do the same job for different vendors, such as searching documentation, which is what the `near-duplicate` lookups test. The eval never calls the real servers: the fake servers answer for them, so runs stay deterministic and send nothing off the machine. To refresh the snapshot, list each server's tools with an MCP client and replace the `tools` entries, keeping the hand-written titles, descriptions and tags.
 
 The builder adds what is better generated than written:
 
 - every domain server gets `get_item`, `list_items` and `search` with identical descriptions, so only server context tells them apart;
-- each phrasing of a goal becomes a task. Every third goal stays entirely in the hidden half, and the other goals put two phrasings in the tuning half and one in the hidden half;
+- each phrasing of a goal becomes a task. Every third goal stays entirely in the hidden half, and the other goals put their first two phrasings in the tuning half and the rest in the hidden half. Fifteen multi-step goals have five phrasings, so Phase 2's memory has enough hidden tasks with a goal seen before to be measured (finding 33);
 - the two billing servers expose the same tools, and their goals produce one task per user group with different correct tools, for the same-domain collision test;
 - a tool-name lookup for every tool whose name is unique, and a `get_item` and `search` collision case for every domain server;
 - filler servers that pad the corpus to 1,000 or 10,000 tools. No task or lookup ever expects a filler tool.
 
 | Part | Count |
 |---|---|
-| Domain servers | 22 |
-| Tools before padding | 167 |
+| Domain servers | 28, six of them real |
+| Tools before padding | 187 |
 | Skills | 22 |
-| Goals | 68 |
-| Tasks (tuning, hidden) | 98, 124 |
-| Lookups (tool capability, server purpose, skill, tool name) | 33, 33, 33, 97 |
+| Goals | 76 |
+| Tasks (tuning, hidden) | 108, 176 |
+| Hidden tasks with a goal seen in tuning (multi-step) | 92 (56) |
+| Lookups (tool capability, server purpose, skill, near-duplicate, tool name) | 36, 36, 33, 30, 117 |
 | Collision cases | 40 |
 
 After editing a domain file, rebuild and commit both files:
