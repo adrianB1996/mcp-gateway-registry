@@ -47,6 +47,16 @@ services:
 
 To undo them, delete `docker-compose.override.yml`, empty `SSRF_ALLOWED_HOSTS` in `.env`, and recreate the stack with `./build_and_run.sh`. Leave `GATEWAY_PROXY_ALLOW_PRIVATE_TARGETS` at `false`; the eval does not need it.
 
+### Two real servers enabled after a failed security scan
+
+> **Warning: this overrides the registry's security scan for two servers.** It is an admin action on a single-user local stack, recorded on every run page that depends on it. Nothing in the code or configuration does it, and the scan stays on for everything else.
+
+Registering the corpus runs the registry's security scan on every server. It disables two of the real developer-docs servers: Context7, whose tool descriptions the YARA rules read as coercive prompt injection, and Microsoft Learn, one of whose tools they read as command injection ([finding 34](../../eval_docs/knowledge-graph-search/findings-log.md#34-the-registrys-security-scan-disables-two-real-widely-used-mcp-servers)). Disabled servers are hidden from search and the gateway, so their tasks and lookups cannot succeed in any arm.
+
+The baselines from 2026-12-03 on enable both servers after registration, the way an administrator would after reviewing a scan they judged a false positive: switch them on in the registry UI, or call `toggle_service("/context7")` and `toggle_service("/microsoft-learn")` from `api/registry_client.py` with an admin token. The servers are fake locally, so no real Context7 or Microsoft endpoint is reached; what the agent sees is the vendors' verbatim tool descriptions, as a user of an enabled server would.
+
+Registering the corpus again (a `run_baseline.py` run without `--skip-load`) re-runs the scan and disables them again, so runs after the first pass `--skip-load`, and the servers have to be switched on again after any reload. To undo it, switch them off the same way.
+
 ## Running everything in one command
 
 With the stack up, the [local-only security overrides](#local-only-security-overrides) applied, `.oauth-tokens/admin-bot.json` created and the eval model pulled, one command runs and files a baseline. It starts its own fake servers, so stop any you started by hand:

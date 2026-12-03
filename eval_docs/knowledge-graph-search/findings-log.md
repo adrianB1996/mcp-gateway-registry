@@ -49,6 +49,7 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 | 31 | The gateway client loops on the fake servers' empty answers | Mostly fixed |
 | 32 | With realistic data, the gateway-client runs are the baseline, and Phase 1a still does not move completion | Recorded |
 | 33 | Too few hidden tasks repeat a multi-step goal to measure Phase 2 | Open |
+| 34 | The registry's security scan disables two real, widely used MCP servers | Decided: enabled for the eval, flagged |
 
 ---
 
@@ -316,4 +317,14 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 - **So what**: the multi-step goals are where memory should help, since those are the steps the agent never asks for, but a paired test on 15 tasks can only show a gain of several tasks with almost no losses. Earlier summaries that judged Phase 2 on all three-tool tasks overstated what it can show: only 5 of the 39 three-tool tasks are hidden tasks with a goal memory could have seen.
 - **Action**: before arm C runs, add multi-step goals that recur between the tuning and hidden splits, enough for about 50 hidden multi-tool tasks with a seen goal, and rerun arm B on the new corpus as Phase 2's baseline.
 - **Status**: open.
+
+## 34. The registry's security scan disables two real, widely used MCP servers
+
+- **Found**: registering the six real servers of the developer-docs domain ran the registry's built-in security scan (YARA rules). It failed two and disabled them, which hides them from search and from the gateway: Context7, both tools flagged HIGH as "coercive prompt injection", and Microsoft Learn, whose `microsoft_code_sample_search` was flagged HIGH as "command injection". Context7's descriptions say "You MUST call this function before..." and "IMPORTANT: Do not call this tool more than 3 times per question"; the Microsoft trigger is not obvious from the text. The other four servers passed. Every tool description is verbatim from the vendor.
+- **Evidence**: `mcp_security_scans_default` records for `/context7` and `/microsoft-learn` on 2026-12-03; registry log lines "Disabled server /context7 due to failed security scan". In the first retrieval run on the new corpus, none of their five tools appears in any result, even when searched by exact name.
+- **So what**: a gateway that adds popular public servers as they are will hide some of them without the person registering them noticing, and descriptions written to steer agents are common in real servers. For the eval, their 14 tasks and 18 lookups (near-duplicate, tool-name and server-purpose) cannot succeed while the servers are disabled, in either arm. The scan is a security control, so the eval does not weaken or bypass it in code or configuration.
+- **Action**: decide between measuring the registry as it ships (servers disabled; their tasks and lookups reported separately) and an explicit, local-only admin step that enables the two servers after the scan, recorded in each run's page. Either way, raise the false-positive question with the scanner's owners.
+- **Decision, 2026-12-03**: the user chose to enable both servers for the eval. They were switched on with the registry's own admin toggle after registration, a local-only step that changes no code or configuration and is flagged in [the eval README](../../scripts/brain_eval/README.md#two-real-servers-enabled-after-a-failed-security-scan) and on each run page. Afterwards both rank first for their own lookups and calls to them pass through the gateway. Re-registering re-runs the scan, so the baselines use `--skip-load`.
+- **A Phase 1a bug found on the way**: the first attempt left both servers' tool documents marked disabled, so search still hid their tools while the servers themselves showed as enabled. The cause: a run script that had not fully stopped had switched tool documents off and restarted the registry just before the toggle, and while tool documents are off, `_sync_tool_documents` returned without touching them, so an enable or disable in that time never reached them and they kept the old flag once switched back on. It now copies the server's enabled flag and status onto existing tool documents even while they are off (no writes of new documents, no embedding), with tests. The run script also now checks, before arm B, that search ranks both servers' tools first by name.
+- **Status**: decided for the eval; the false-positive question for the scanner stays open.
 
