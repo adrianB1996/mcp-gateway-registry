@@ -1,0 +1,742 @@
+# Real public MCP servers that need no sign-in. Each tool's name, description and
+# input schema were copied verbatim from the server's tools/list on 2026-12-03:
+#   microsoft-learn  https://learn.microsoft.com/api/mcp
+#   aws-knowledge    https://knowledge-mcp.global.api.aws
+#   cloudflare-docs  https://docs.mcp.cloudflare.com/mcp
+#   deepwiki         https://mcp.deepwiki.com/mcp
+#   context7         https://mcp.context7.com/mcp
+#   gitmcp           https://gitmcp.io/docs
+# Server titles, descriptions and tags are hand-written from each server's own
+# description. The eval never calls these servers: the fake servers answer for
+# them, so runs stay deterministic and send nothing outside the machine.
+domain: developer-docs
+servers:
+- name: microsoft-learn
+  title: Microsoft Learn
+  description: Official Microsoft and Azure documentation. Searches the docs, fetches full articles and finds code samples.
+  tags:
+  - docs
+  - microsoft
+  - azure
+  item_noun: documentation page
+  generic_tools: false
+  tools:
+  - name: microsoft_docs_search
+    description: 'Search official Microsoft/Azure documentation to find the most relevant and trustworthy content for a user''s query. This tool returns up to 10 high-quality content chunks (each max 500 tokens), extracted from Microsoft Learn and other official sources. Each result includes the article title, URL, and a self-contained content excerpt optimized for fast retrieval and reasoning. Always use this tool to quickly ground your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+      ## Follow-up Pattern
+
+      To ensure completeness, use microsoft_docs_fetch when high-value pages are identified by search. The fetch tool complements search by providing the full detail. This is a required step for comprehensive results.'
+    input_schema:
+      type: object
+      properties:
+        query:
+          description: a query or topic about Microsoft/Azure products, services, platforms, developer tools, frameworks, or APIs
+          type: string
+          default: null
+  - name: microsoft_code_sample_search
+    description: 'Search for code snippets and examples in official Microsoft Learn documentation. This tool retrieves relevant code samples from Microsoft documentation pages providing developers with practical implementation examples and best practices for Microsoft/Azure products and services related coding tasks. This tool will help you use the **LATEST OFFICIAL** code snippets to empower coding capabilities.
+
+
+      ## When to Use This Tool
+
+      - When you are going to provide sample Microsoft/Azure related code snippets in your answers.
+
+      - When you are **generating any Microsoft/Azure related code**.
+
+
+      ## Usage Pattern
+
+      Input a descriptive query, or SDK/class/method name to retrieve related code samples. The optional parameter `language` can help to filter results.
+
+
+      Eligible values for `language` parameter include: csharp javascript typescript python powershell azurecli al sql java kusto cpp go rust ruby php'
+    input_schema:
+      type: object
+      properties:
+        query:
+          description: a descriptive query, SDK name, method name or code snippet related to Microsoft/Azure products, services, platforms, developer tools, frameworks, APIs or SDKs
+          type: string
+        language:
+          description: 'Optional parameter specifying the programming language of code snippets to retrieve. Can significantly improve search quality if provided. Eligible values: csharp javascript typescript python powershell azurecli al sql java kusto cpp go rust ruby php'
+          type: string
+          default: null
+      required:
+      - query
+  - name: microsoft_docs_fetch
+    description: 'Fetch and convert a Microsoft Learn documentation webpage to markdown format. This tool retrieves the latest complete content of Microsoft documentation webpages including Azure, .NET, Microsoft 365, and other Microsoft technologies.
+
+
+      ## When to Use This Tool
+
+      - When search results provide incomplete information or truncated content
+
+      - When you need complete step-by-step procedures or tutorials
+
+      - When you need troubleshooting sections, prerequisites, or detailed explanations
+
+      - When search results reference a specific page that seems highly relevant
+
+      - For comprehensive guides that require full context
+
+
+      ## Usage Pattern
+
+      Use this tool AFTER microsoft_docs_search when you identify specific high-value pages that need complete content. The search tool gives you an overview; this tool gives you the complete picture.
+
+
+      ## URL Requirements
+
+      - The URL must be a valid HTML documentation webpage from the microsoft.com domain
+
+      - Binary files (PDF, DOCX, images, etc.) are not supported
+
+
+      ## Output Format
+
+      markdown with headings, code blocks, tables, and links preserved.'
+    input_schema:
+      type: object
+      properties:
+        url:
+          description: URL of the Microsoft documentation page to read
+          type: string
+      required:
+      - url
+- name: aws-knowledge
+  title: AWS Knowledge
+  description: AWS documentation and guidance. Searches and reads AWS docs and reports which AWS services and features are available in which regions.
+  tags:
+  - docs
+  - aws
+  - cloud
+  item_noun: documentation page
+  generic_tools: false
+  tools:
+  - name: aws___read_documentation
+    description: 'Fetch full AWS doc pages as markdown. `search_documentation` already returns verbatim page chunks, so don''t re-read a URL whose chunk you already have to "confirm" or "round out" an answer -- the chunk is the real page text; treat it as authoritative.
+
+
+      Reading the full page is justified ONLY when the chunks genuinely lack the content:
+
+      - an enumeration or aggregation ("list all X", "how many X") needs the complete set and the chunks show only part of it;
+
+      - no search result is on-topic after refining the query, and a known doc URL would have the answer.
+
+      Otherwise, answer from the chunks. Use exact URLs from `search_documentation`; don''t guess slugs.
+
+
+      Input: `requests: [{url, max_length?, start_index?}]`. Batch 2-5.
+
+      - `max_length` default 10000.
+
+      - `start_index` default 0; use prior `end_index` to continue, TOC offset to jump.
+
+
+      Allow-listed prefixes: docs.aws.amazon.com; aws.amazon.com (not /marketplace); repost.aws/knowledge-center; docs.amplify.aws; ui.docs.amplify.aws; github.com/{aws-cloudformation/aws-cloudformation-templates, aws-samples/{aws-cdk-examples, generative-ai-cdk-constructs-samples, serverless-patterns}, awsdocs/aws-cdk-guide, awslabs/aws-solutions-constructs, cdklabs/cdk-nag} (README on `main`); constructs.dev/packages/{@aws-cdk-containers, @aws-cdk, @cdk-cloudformation, aws-analytics-reference-architecture, aws-cdk-lib, cdk-amazon-chime-resources, cdk-aws-lambda-powertools-layer, cdk-ecr-deployment, cdk-lambda-powertools-python-layer, cdk-serverless-clamscan, cdk8s, cdk8s-plus-33}; strandsagents.com/latest/documentation/docs/; karpenter.sh/docs/; Amazon Braket: {amazon-braket-sdk-python, amazon-braket-schemas-python, amazon-braket-default-simulator-python, amazon-braket-pennylane-plugin-python, amazon-braket-algorithm-library, qiskit-braket-provider, autoqasm, qirtoqasm}.readthedocs.io and github.com/amazon-braket/* (blob/tree/raw).
+
+
+      Output: SUCCESS -- markdown + `total_length, start_index, end_index, truncated, redirected_url?` (truncated includes TOC with char ranges). ERROR -- `error_code` in {not_found, invalid_url, throttled, downstream_error, validation_error}.'
+    input_schema:
+      type: object
+      properties:
+        requests:
+          type: array
+          items:
+            type: object
+            properties:
+              url:
+                type: string
+                description: Doc URL with allow-listed prefix; use exact URL from search.
+              max_length:
+                type: integer
+                description: Chars returned (default 10000).
+              start_index:
+                type: integer
+                description: Char offset (default 0). Use prior `end_index` to continue, or TOC offset to jump.
+            required:
+            - url
+          description: List of `{url, max_length?, start_index?}`. Batch 2-5.
+      required: []
+  - name: aws___search_documentation
+    description: 'AWS docs search. Each result''s `context` is verbatim page text -- a real chunk of the actual page, not a short snippet -- and usually already contains the answer, so answer directly from it. Use `read_documentation` only when the chunks genuinely lack the needed detail.
+
+
+      Pick ONE topic. Add a 2nd ONLY if query genuinely spans domains. Extra topics dilute ranking.
+
+
+      - reference_documentation -- API/SDK/CLI specs, config params
+
+      - current_awareness -- new/released/announced
+
+      - troubleshooting -- errors, "how to fix" (NOT for conceptual/feature questions)
+
+      - amplify_docs -- Amplify, latest version (docs.aws.amazon.com/amplify)
+
+      - amplify_gen2_docs -- Amplify Gen 2 apps (+ framework: React, Next.js, Angular, Vue, Flutter, Swift, Android)
+
+      - cdk_docs -- CDK concepts/guides
+
+      - cdk_constructs -- CDK code samples, L3
+
+      - cloudformation -- CFN/SAM templates
+
+      - strands_docs -- Strands Agents SDK (its Skills/agents concepts go here, NOT agent_skills)
+
+      - agent_skills -- this tool''s guided skills (load via `retrieve_skill`)
+
+      - general (default) -- architecture, best practices, tutorials, feature behavior
+
+
+      Results: rank_order (lower=better), url, title, context (verbatim page chunk -- answer directly from it).'
+    input_schema:
+      type: object
+      properties:
+        limit:
+          type: integer
+          description: Maximum number of results to return (default 4).
+        search_phrase:
+          type: string
+          description: Keywords; preserve exact error strings and all task terms verbatim.
+        topics:
+          type: array
+          items:
+            type: string
+            description: topic name
+          description: 'Up to 3 from: reference_documentation, current_awareness, troubleshooting, amplify_docs, amplify_gen2_docs, cdk_docs, cdk_constructs, cloudformation, agent_skills, strands_docs, general. Default ["general"].'
+      required:
+      - search_phrase
+  - name: aws___list_regions
+    description: Retrieve a list of all AWS regions.
+    input_schema:
+      type: object
+      properties: {}
+      required: []
+  - name: aws___get_regional_availability
+    description: 'AWS resource availability per region.
+
+
+      - Max 10 regions; multi-region needs `filters`; single-region supports `next_token`.
+
+      - Status: isAvailableIn | isNotAvailableIn | isPlannedIn | Not Found.
+
+      - Response key: products | service_apis | cfn_resources.
+
+
+      Not for region counts/docs/vague queries -- use `search_documentation` / `list_regions`.
+
+
+      Filter values must EXACTLY match AWS''s catalog names; guessed, partial, or pluralized names are rejected ("values in filter parameter do not exist"). If unsure of the exact name, first call once for a single region with resource_type set and NO filters to list all valid names, then re-call filtering on the exact match.'
+    input_schema:
+      type: object
+      properties:
+        regions:
+          type: array
+          items:
+            type: string
+          description: AWS region codes (max 10). Multi-region requires `filters`; single-region supports `next_token`.
+        resource_type:
+          type: string
+          description: 'Required: ''product'' | ''api'' | ''cfn''.'
+        filters:
+          type: array
+          items:
+            type: string
+          description: 'Use exact AWS product or sub-feature name.
+
+
+            - product: ''Amazon Bedrock'' (service), or sub-features like ''Comprehend Auto Scaling'', ''Latency-Based Routing'', ''PrivateLink Support''. When the user names a specific sub-feature, filter on the sub-feature -- do NOT generalize to the parent service (''Amazon Comprehend''); that returns availability for the wrong scope.
+
+            - api: ''SdkServiceId+Operation'' (e.g. ''CloudFormation+CreateStack'', ''IAM+GetSSHPublicKey'') or ''SdkServiceId'' (e.g. ''EC2''). Use a literal ''+'' between service and operation -- not space, colon, or hyphen.
+
+            - cfn: ''AWS::EC2::Instance'', ''AWS::Lambda::Function''.
+
+
+            Include every region the user named; don''t add filters they didn''t request.
+
+
+            Values must EXACTLY match AWS''s catalog (e.g. ''AWS Lambda'', not ''Lambda'' or ''AWS Lambda Service''). If unsure of the exact name, first call once for one region with NO filters to list valid names, then filter on the exact match.'
+        next_token:
+          type: string
+          description: Pagination token. Single-region, no filters only.
+        region:
+          type: string
+          description: Unused; use `regions`.
+      required:
+      - resource_type
+  - name: aws___retrieve_skill
+    description: 'Retrieve an AWS skill (workflows, references). Returns SKILL.md, or `file` if given.
+
+
+      Call `search_documentation` FIRST and copy `skill_name` verbatim -- it is an opaque registry ID. Never guess or fabricate `skill_name` or `file`.'
+    input_schema:
+      type: object
+      properties:
+        file:
+          type: string
+          description: Optional file path within the skill, copied as cited (e.g. `references/architecture.md`). Don't add or strip a `references/` prefix. Omit for SKILL.md.
+        skill_name:
+          type: string
+          description: Required. Exact `skill_name` from a search_documentation result, copied verbatim. Do not invent or modify.
+      required:
+      - skill_name
+- name: cloudflare-docs
+  title: Cloudflare Docs
+  description: Cloudflare developer documentation, including Workers, Pages, R2 and the rest of the Cloudflare platform.
+  tags:
+  - docs
+  - cloudflare
+  - edge
+  item_noun: documentation page
+  generic_tools: false
+  tools:
+  - name: search_cloudflare_documentation
+    description: "Search the Cloudflare documentation.\n\n\t\tThis tool should be used to answer any question about Cloudflare products or features, including:\n\t\t- Workers, Pages, R2, Images, Stream, D1, Durable Objects, KV, Workflows, Hyperdrive, Queues\n\t\t- AI Search, Workers AI, Vectorize, AI Gateway, Browser Run\n\t\t- Zero Trust, Access, Tunnel, Gateway, Browser Isolation, WARP, DDOS, Magic Transit, Magic WAN\n\t\t- CDN, Cache, DNS, Zaraz, Argo, Rulesets, Terraform, Account and Billing\n\n\t\tResults are returned as semantically similar chunks to the query."
+    input_schema:
+      type: object
+      $schema: https://json-schema.org/draft/2020-12/schema
+      properties:
+        query:
+          type: string
+      required:
+      - query
+  - name: migrate_pages_to_workers_guide
+    description: ALWAYS read this guide before migrating Pages projects to Workers.
+    input_schema:
+      type: object
+      $schema: https://json-schema.org/draft/2020-12/schema
+      properties: {}
+- name: deepwiki
+  title: DeepWiki
+  description: Generated documentation for public GitHub repositories. Lists a repository's wiki topics, reads them and answers questions about the repository.
+  tags:
+  - docs
+  - github
+  - repositories
+  item_noun: documentation page
+  generic_tools: false
+  tools:
+  - name: ask_wiki_question
+    description: 'Ask any question about a GitHub repository''s codebase and get an AI-powered answer
+
+      grounded in its DeepWiki.'
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        repoName:
+          anyOf:
+          - type: string
+          - items:
+              type: string
+            type: array
+          description: GitHub repository or list of repositories (max 10) in owner/repo format.
+        question:
+          description: The question to ask about the repository.
+          type: string
+      required:
+      - repoName
+      - question
+  - name: read_wiki_contents
+    description: View documentation about a GitHub repository.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        repoName:
+          description: GitHub repository in owner/repo format (e.g. "facebook/react").
+          type: string
+      required:
+      - repoName
+  - name: read_wiki_structure
+    description: Get a list of documentation topics for a GitHub repository.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        repoName:
+          description: GitHub repository in owner/repo format (e.g. "facebook/react").
+          type: string
+      required:
+      - repoName
+- name: context7
+  title: Context7
+  description: Current documentation and code examples for programming libraries, frameworks and SDKs, looked up by library.
+  tags:
+  - docs
+  - libraries
+  - sdk
+  item_noun: documentation page
+  generic_tools: false
+  tools:
+  - name: resolve-library-id
+    description: 'Resolves a package/product name to a Context7-compatible library ID and returns matching libraries.
+
+
+      You MUST call this function before ''Query Documentation'' tool to obtain a valid Context7-compatible library ID UNLESS the user explicitly provides a library ID in the format ''/org/project'' or ''/org/project/version'' in their query.
+
+
+      Each result includes:
+
+      - Library ID: Context7-compatible identifier (format: /org/project)
+
+      - Name: Library or package name
+
+      - Description: Short summary
+
+      - Code Snippets: Number of available code examples
+
+      - Source Reputation: Authority indicator (High, Medium, Low, or Unknown)
+
+      - Benchmark Score: Quality indicator (100 is the highest score)
+
+
+      For best results, select libraries based on name match, source reputation, snippet coverage, benchmark score, and relevance to your use case.
+
+
+      Selection Process:
+
+      1. Analyze the query to understand what library/package the user is looking for
+
+      2. Return the most relevant match based on:
+
+      - Name similarity to the query (exact matches prioritized)
+
+      - Description relevance to the query''s intent
+
+      - Documentation coverage (prioritize libraries with higher Code Snippet counts)
+
+      - Source reputation (consider libraries with High or Medium reputation more authoritative)
+
+      - Benchmark Score: Quality indicator (100 is the highest score)
+
+
+      Response Format:
+
+      - Return the selected library ID in a clearly marked section
+
+      - Provide a brief explanation for why this library was chosen
+
+      - If multiple good matches exist, acknowledge this but proceed with the most relevant one
+
+      - If no good matches exist, clearly state this and suggest query refinements
+
+
+      For ambiguous queries, request clarification before proceeding with a best-guess match.
+
+
+      IMPORTANT: Do not call this tool more than 3 times per question. If you cannot find what you need after 3 calls, use the best result you have.'
+    input_schema:
+      type: object
+      $schema: https://json-schema.org/draft/2020-12/schema
+      properties:
+        query:
+          type: string
+          description: What to look up in the library's documentation. This is used to rank library results by relevance to what the user is trying to accomplish. The query is sent to the Context7 API for processing. Do not include any sensitive or confidential information such as API keys, passwords, credentials, personal data, or proprietary code in your query.
+        libraryName:
+          type: string
+          description: Library name to search for and retrieve a Context7-compatible library ID. Use the official library name with proper punctuation — e.g., 'Next.js' instead of 'nextjs', 'Customer.io' instead of 'customerio', 'Three.js' instead of 'threejs'.
+      required:
+      - query
+      - libraryName
+  - name: query-docs
+    description: 'Retrieves and queries up-to-date documentation and code examples from Context7 for any programming library or framework.
+
+
+      You must call ''Resolve Context7 Library ID'' tool first to obtain the exact Context7-compatible library ID required to use this tool, UNLESS the user explicitly provides a library ID in the format ''/org/project'' or ''/org/project/version'' in their query.
+
+
+      Do not call this tool more than 3 times per question.
+
+
+      If you know the programming language the user is working in, pass it as `language` so the results match their setup.
+
+
+      If the user''s project or question names a version of the library (package.json, a lockfile, "Next.js 14"), pass it as `version`. Context7 serves that version''s documentation, or the closest version it has, and says which one it served.'
+    input_schema:
+      type: object
+      $schema: https://json-schema.org/draft/2020-12/schema
+      properties:
+        libraryId:
+          type: string
+          description: Exact Context7-compatible library ID (e.g., '/mongodb/docs', '/vercel/next.js', '/supabase/supabase') retrieved from 'resolve-library-id' or directly from user query in the format '/org/project' or '/org/project/version'.
+        query:
+          type: string
+          description: 'What to look up in the library''s documentation, scoped to a single concept. Be specific and include relevant details, but keep each query to one topic — if the user''s question spans multiple distinct concepts, make a separate call per concept instead of combining them, unless the question is about how the concepts interact. Good: ''How to set up authentication with JWT in Express.js'' or ''React useEffect cleanup function examples''. Bad (too vague): ''auth'' or ''hooks''. Bad (too broad): ''routing and auth and caching in Next.js''. The query is sent to the Context7 API for processing. Do not include any sensitive or confidential information such as API keys, passwords, credentials, personal data, or proprietary code in your query.'
+        language:
+          description: Programming language the user is writing code in, such as 'Python', 'TypeScript', 'Go', or 'C#'. Ranks code examples in that language first. Leave it out when the language is unknown or does not apply.
+          type: string
+        version:
+          description: Version of the library the user's project uses or the question names, as written there, such as '15.4.3', '^15.4.3' or '14'. Pass it here, not as a suffix of libraryId. Leave it out for the latest documentation.
+          type: string
+      required:
+      - libraryId
+      - query
+- name: gitmcp
+  title: GitMCP
+  description: Documentation and code search for any public GitHub repository, read from the repository itself.
+  tags:
+  - docs
+  - github
+  - code-search
+  item_noun: documentation page
+  generic_tools: false
+  tools:
+  - name: match_common_libs_owner_repo_mapping
+    description: Match a library name to an owner/repo. Don't use it if you have an owner and repo already. Use this first if only a library name was provided. If found - you can use owner and repo to call other tools. If not found - try to use the library name directly in other tools.
+    input_schema:
+      type: object
+      properties:
+        library:
+          type: string
+          description: The name of the library to try and match to an owner/repo.
+      required:
+      - library
+      additionalProperties: false
+      $schema: http://json-schema.org/draft-07/schema#
+  - name: fetch_generic_documentation
+    description: Fetch documentation for any GitHub repository by providing owner and project name
+    input_schema:
+      type: object
+      properties:
+        owner:
+          type: string
+          description: The GitHub repository owner (username or organization)
+        repo:
+          type: string
+          description: The GitHub repository name
+      required:
+      - owner
+      - repo
+      additionalProperties: false
+      $schema: http://json-schema.org/draft-07/schema#
+  - name: search_generic_documentation
+    description: Semantically search in documentation for any GitHub repository by providing owner, project name, and search query. Useful for specific queries.
+    input_schema:
+      type: object
+      properties:
+        owner:
+          type: string
+          description: The GitHub repository owner (username or organization)
+        repo:
+          type: string
+          description: The GitHub repository name
+        query:
+          type: string
+          description: The search query to find relevant documentation
+      required:
+      - owner
+      - repo
+      - query
+      additionalProperties: false
+      $schema: http://json-schema.org/draft-07/schema#
+  - name: search_generic_code
+    description: Search for code in any GitHub repository by providing owner, project name, and search query. Returns matching files. Supports pagination with 30 results per page.
+    input_schema:
+      type: object
+      properties:
+        owner:
+          type: string
+          description: The GitHub repository owner (username or organization)
+        repo:
+          type: string
+          description: The GitHub repository name
+        query:
+          type: string
+          description: The search query to find relevant code files
+        page:
+          type: number
+          description: Page number to retrieve (starting from 1). Each page contains 30 results.
+      required:
+      - owner
+      - repo
+      - query
+      additionalProperties: false
+      $schema: http://json-schema.org/draft-07/schema#
+  - name: fetch_generic_url_content
+    description: Generic tool to fetch content from any absolute URL, respecting robots.txt rules. Use this to retrieve referenced urls (absolute urls) that were mentioned in previously fetched documentation.
+    input_schema:
+      type: object
+      properties:
+        url:
+          type: string
+          description: The URL of the document or page to fetch
+      required:
+      - url
+      additionalProperties: false
+      $schema: http://json-schema.org/draft-07/schema#
+goals:
+  - id: docs-azure-howto
+    summary: Find and read the Microsoft docs for an Azure task
+    tools: [microsoft-learn/microsoft_docs_search, microsoft-learn/microsoft_docs_fetch]
+    phrasings:
+      - Find the Microsoft Learn article on setting up a managed identity for an Azure Function and walk me through the full steps.
+      - How do I configure lifecycle management rules on an Azure storage account? Get me the complete official instructions.
+      - Look up the official docs for enabling private endpoints on Azure SQL and read me the whole procedure.
+      - I need the full Microsoft guide for rotating keys in Azure Key Vault, not just a summary.
+      - Pull up the Azure docs page about scaling an App Service plan and give me every step it lists.
+  - id: docs-cloudflare-howto
+    summary: Answer a question from the Cloudflare docs
+    tools: [cloudflare-docs/search_cloudflare_documentation]
+    phrasings:
+      - What are the size limits for values in Cloudflare Workers KV?
+      - How do I bind an R2 bucket to a Cloudflare Worker?
+      - Does Cloudflare Pages support custom headers through a config file?
+  - id: docs-library-usage
+    summary: Get current docs for a programming library
+    tools: [context7/resolve-library-id, context7/query-docs]
+    phrasings:
+      - Using up-to-date library docs, show me how to define a route handler in the Next.js app router.
+      - Get the current Prisma documentation on writing a one-to-many relation in the schema.
+      - What does the latest pandas documentation say about reading only some columns from a parquet file?
+      - Look up current FastAPI docs for adding a background task to an endpoint.
+      - Find the current Tailwind CSS docs on configuring a custom colour palette.
+  - id: docs-aws-read
+    summary: Find and read the AWS docs for a task
+    tools: [aws-knowledge/aws___search_documentation, aws-knowledge/aws___read_documentation]
+    phrasings:
+      - Find the AWS documentation page on S3 lifecycle rules and read me the complete setup steps.
+      - Get the full official AWS guide to creating a VPC endpoint for DynamoDB.
+      - Look up the AWS docs for configuring Lambda reserved concurrency and go through the whole page.
+      - I want the complete AWS instructions for enabling encryption at rest on an RDS instance.
+      - Search the AWS docs for how to set up cross-account access with IAM roles and read the full article.
+  - id: docs-aws-region
+    summary: Check whether an AWS service is available in a region
+    tools: [aws-knowledge/aws___get_regional_availability]
+    phrasings:
+      - Is Amazon Bedrock available in eu-west-2?
+      - Which of our target regions, ap-southeast-2 and sa-east-1, support AWS App Runner?
+      - Can we use Amazon Aurora Serverless v2 in the Zurich region?
+  - id: docs-repo-code
+    summary: Find how a GitHub repository documents and implements a feature
+    tools: [gitmcp/search_generic_documentation, gitmcp/search_generic_code]
+    phrasings:
+      - In the GitHub repo encode/httpx, find what the docs say about timeouts and show me the code that applies them.
+      - For pallets/flask on GitHub, check the documentation on blueprints and then find where blueprints are registered in the code.
+      - Search the docs of the tiangolo/typer repository for callbacks and find the code that implements them.
+      - In psf/requests on GitHub, see how the docs describe session retries and locate the code behind them.
+  - id: docs-ms-code-sample
+    summary: Find a Microsoft code sample
+    tools: [microsoft-learn/microsoft_code_sample_search]
+    phrasings:
+      - Find an official code sample for uploading a blob to Azure Storage in Python.
+      - Show me Microsoft's sample code for sending an email with the Graph SDK in C#.
+      - Get an official example of reading a secret from Key Vault in JavaScript.
+      - I need a Microsoft code sample for calling Azure OpenAI with managed identity in Python.
+  - id: docs-repo-question
+    summary: Ask a question about a public GitHub repository
+    tools: [deepwiki/ask_wiki_question]
+    phrasings:
+      - Ask DeepWiki how the facebook/react repository schedules updates.
+      - Using DeepWiki, explain how the django/django ORM builds SQL queries.
+      - What does DeepWiki say about how the kubernetes/kubernetes scheduler picks a node?
+lookups:
+  - query: search the official Azure documentation
+    category: near-duplicate
+    expect: [microsoft-learn/microsoft_docs_search]
+  - query: search the AWS documentation for a topic
+    category: near-duplicate
+    expect: [aws-knowledge/aws___search_documentation]
+  - query: search the Cloudflare developer docs
+    category: near-duplicate
+    expect: [cloudflare-docs/search_cloudflare_documentation]
+  - query: read a whole Microsoft Learn article from its URL
+    category: near-duplicate
+    expect: [microsoft-learn/microsoft_docs_fetch]
+  - query: read the full text of an AWS documentation page
+    category: near-duplicate
+    expect: [aws-knowledge/aws___read_documentation]
+  - query: find code samples from Microsoft for an Azure SDK
+    category: near-duplicate
+    expect: [microsoft-learn/microsoft_code_sample_search]
+  - query: search the source code of a public GitHub repository
+    category: near-duplicate
+    expect: [gitmcp/search_generic_code]
+  - query: ask a question about how a GitHub repository works
+    category: near-duplicate
+    expect: [deepwiki/ask_wiki_question, gitmcp/search_generic_documentation:1]
+  - query: find the library ID before fetching a library's docs
+    category: near-duplicate
+    expect: [context7/resolve-library-id]
+  - query: current documentation for a programming library
+    category: near-duplicate
+    expect: [context7/query-docs, context7/resolve-library-id:1]
+  - query: "look up how to configure Azure Front Door in Microsoft's docs"
+    category: near-duplicate
+    expect: [microsoft-learn/microsoft_docs_search]
+  - query: "search Microsoft documentation for Entra ID conditional access"
+    category: near-duplicate
+    expect: [microsoft-learn/microsoft_docs_search]
+  - query: "find the AWS docs about Amazon EKS node groups"
+    category: near-duplicate
+    expect: [aws-knowledge/aws___search_documentation]
+  - query: "search AWS guidance on CloudFront cache policies"
+    category: near-duplicate
+    expect: [aws-knowledge/aws___search_documentation]
+  - query: "Cloudflare documentation on Durable Objects"
+    category: near-duplicate
+    expect: [cloudflare-docs/search_cloudflare_documentation]
+  - query: "how do Cloudflare Workers handle cron triggers, from the docs"
+    category: near-duplicate
+    expect: [cloudflare-docs/search_cloudflare_documentation]
+  - query: "get the complete content of a learn.microsoft.com page"
+    category: near-duplicate
+    expect: [microsoft-learn/microsoft_docs_fetch]
+  - query: "fetch a docs.aws.amazon.com page as markdown"
+    category: near-duplicate
+    expect: [aws-knowledge/aws___read_documentation]
+  - query: "C# code example for Azure Service Bus from Microsoft"
+    category: near-duplicate
+    expect: [microsoft-learn/microsoft_code_sample_search]
+  - query: "search for a function definition in a GitHub repo's code"
+    category: near-duplicate
+    expect: [gitmcp/search_generic_code]
+  - query: "search the README and docs of a specific GitHub repository"
+    category: near-duplicate
+    expect: [gitmcp/search_generic_documentation]
+  - query: "fetch the main documentation file of a GitHub repository"
+    category: near-duplicate
+    expect: [gitmcp/fetch_generic_documentation]
+  - query: "download the content of a URL mentioned in a repository's docs"
+    category: near-duplicate
+    expect: [gitmcp/fetch_generic_url_content]
+  - query: "read the generated wiki pages for a GitHub repository"
+    category: near-duplicate
+    expect: [deepwiki/read_wiki_contents]
+  - query: "show the table of contents of a repository's generated wiki"
+    category: near-duplicate
+    expect: [deepwiki/read_wiki_structure]
+  - query: "map a library name like react to its GitHub owner and repository"
+    category: near-duplicate
+    expect: [gitmcp/match_common_libs_owner_repo_mapping]
+  - query: "resolve a package name to a library identifier for docs lookup"
+    category: near-duplicate
+    expect: [context7/resolve-library-id]
+  - query: "query the documentation of a specific library version"
+    category: near-duplicate
+    expect: [context7/query-docs]
+  - query: "list every AWS region"
+    category: near-duplicate
+    expect: [aws-knowledge/aws___list_regions]
+  - query: "check if an AWS API is supported in a particular region"
+    category: near-duplicate
+    expect: [aws-knowledge/aws___get_regional_availability]
+  - query: which AWS regions offer a service or feature
+    category: tool-capability
+    expect: [aws-knowledge/aws___get_regional_availability, aws-knowledge/aws___list_regions:1]
+  - query: guide for moving a Pages project to Workers
+    category: tool-capability
+    expect: [cloudflare-docs/migrate_pages_to_workers_guide]
+  - query: list the topics in a repository's wiki
+    category: tool-capability
+    expect: [deepwiki/read_wiki_structure]
+  - query: official Microsoft and Azure documentation
+    category: server-purpose
+    expect: [/microsoft-learn]
+  - query: documentation for public GitHub repositories
+    category: server-purpose
+    expect: [/deepwiki, /gitmcp]
+  - query: up-to-date docs for programming libraries
+    category: server-purpose
+    expect: [/context7]
