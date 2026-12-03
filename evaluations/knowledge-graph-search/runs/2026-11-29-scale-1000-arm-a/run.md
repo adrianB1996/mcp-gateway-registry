@@ -22,7 +22,7 @@ Server purpose, skill and tool name lookups score the same as on the core corpus
 | Durations | retrieval 1.4 min |
 
 ```bash
-uv run python scripts/brain_eval/run_baseline.py --name scale-1000-arm-a --skip-tasks --corpus C:/Users/rianb/AppData/Local/Temp/claude/cc6c40e48a29dde2/3c19c081-9d94-40b0-b016-2b1ad66652ff/scratchpad/brain-eval-padded/corpus_1000.json --skill-base-url https://github.com/adrianB1996/mcp-gateway-registry/blob/main/tests/fixtures/brain_eval/skills --compare-retrieval evaluations/knowledge-graph-search/runs/2026-11-29-arm-a-phase1-base/retrieval.json
+uv run python scripts/brain_eval/run_baseline.py --name scale-1000-arm-a --skip-tasks --corpus /tmp/brain-eval/corpus_1000.json --skill-base-url https://github.com/adrianB1996/mcp-gateway-registry/blob/main/tests/fixtures/brain_eval/skills --compare-retrieval evaluations/knowledge-graph-search/runs/2026-11-29-arm-a-phase1-base/retrieval.json
 ```
 
 ## Results

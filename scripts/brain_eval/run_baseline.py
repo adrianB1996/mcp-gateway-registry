@@ -50,10 +50,17 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from brain_eval.build_corpus import CORPUS_FILE, MANIFEST_FILE  # noqa: E402
+from brain_eval.clean_completion import CLEAN_METRIC, add_clean_completion  # noqa: E402
 from brain_eval.compare_runs import compare, format_comparison, run_label  # noqa: E402
 from brain_eval.fake_servers import load_corpus  # noqa: E402
 from brain_eval.run_retrieval import corpus_hash  # noqa: E402
-from brain_eval.run_tasks import DEFAULT_MODEL, load_eval_agent  # noqa: E402
+from brain_eval.run_tasks import (  # noqa: E402
+    CLIENTS,
+    DEFAULT_CLIENT,
+    DEFAULT_MODEL,
+    DEFAULT_NUM_CTX,
+    load_eval_agent,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -85,6 +92,8 @@ GPU_QUERY_TIMEOUT_SECONDS: int = 10
 DOCKER_TIMEOUT_SECONDS: int = 15
 # Compose services whose code a run measures; their image ids go in run.md.
 STACK_SERVICES: tuple[str, ...] = ("registry", "auth-server", "mcpgw-server")
+# Comparisons on these metrics are headed by kind alone; others name the metric.
+DEFAULT_COMPARISON_METRICS: tuple[str, ...] = ("completed", "ndcg")
 
 
 class BaselineError(RuntimeError):
@@ -404,7 +413,8 @@ def collect_metadata(
         "settings": {
             "temperature": eval_agent.DEFAULT_TEMPERATURE,
             "seed": eval_agent.OLLAMA_SEED,
-            "context tokens": eval_agent.OLLAMA_NUM_CTX,
+            "client": args.client,
+            "context tokens": num_ctx_for(args),
             "prompt batch": eval_agent.OLLAMA_NUM_BATCH,
             "thinking": eval_agent.OLLAMA_REASONING,
             "task time limit (s)": args.timeout,
@@ -447,6 +457,17 @@ def _tasks_section(
         "",
         f"Model `{report['model']}`, digest `{(report['model_digest'] or 'unknown')[:12]}`. "
         f"{overall['tasks']} task runs, {overall['errors']} hit an error or limit.",
+    ]
+    if "clean_completion" in report:
+        writes = [task["unrequested_writes"] for task in report["tasks"]]
+        lines += [
+            "",
+            f"Clean completion {report['clean_completion']:.2f}: completed with no call to a "
+            f"tool that changes something unless the task expects it. "
+            f"{sum(len(w) for w in writes)} unrequested writes in "
+            f"{sum(1 for w in writes if w)} task runs.",
+        ]
+    lines += [
         "",
         "| Slice | Tasks | Completion |",
         "|---|---|---|",
@@ -525,8 +546,12 @@ def render_run_md(
         lines += _tasks_section(tasks)
     for table in comparisons:
         # format_comparison starts with "<kind> on <metric>", such as "tasks on completed".
-        kind = table.split(" on ", 1)[0]
-        lines += [f"### Comparison, {kind}", "", "```text", table, "```", ""]
+        kind, rest = table.split(" on ", 1)
+        metric = rest.split(":", 1)[0]
+        heading = f"### Comparison, {kind}"
+        if metric not in DEFAULT_COMPARISON_METRICS:
+            heading += f", {metric.replace('_', ' ')}"
+        lines += [heading, "", "```text", table, "```", ""]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -599,12 +624,21 @@ def _tasks_command(
         "--registry-url", args.registry_url,
         "--client-credentials", str(args.client_credentials),
         "--model", args.model,
+        "--client", args.client,
+        "--num-ctx", str(num_ctx_for(args)),
         "--every", str(args.every),
         "--timeout", str(args.timeout),
         "--call-log", str(call_log),
         "--corpus", str(args.corpus),
         "--output", str(output),
     ]  # fmt: skip
+
+
+def num_ctx_for(
+    args: argparse.Namespace,
+) -> int:
+    """Return the run's context tokens: as given, or the client's default."""
+    return args.num_ctx or DEFAULT_NUM_CTX[args.client]
 
 
 def _comparisons(
@@ -620,6 +654,17 @@ def _comparisons(
         base = json.loads(baseline.read_text(encoding="utf-8"))
         label = run_label(baseline)
         tables.append(format_comparison(compare(base, report, label_a=label, label_b=args.name)))
+        if report is tasks:
+            # Reports filed before clean completion existed get it from the same corpus.
+            corpus = load_corpus(args.corpus)
+            clean = compare(
+                add_clean_completion(base, corpus),
+                add_clean_completion(report, corpus),
+                CLEAN_METRIC,
+                label_a=label,
+                label_b=args.name,
+            )
+            tables.append(format_comparison(clean))
     return tables
 
 
@@ -648,6 +693,18 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--skip-retrieval", action="store_true", help="Run whole tasks only")
     parser.add_argument("--skip-tasks", action="store_true", help="Run retrieval only")
+    parser.add_argument(
+        "--client",
+        choices=CLIENTS,
+        default=DEFAULT_CLIENT,
+        help=f"Eval agent: gateway or legacy (default: {DEFAULT_CLIENT}; see run_tasks.py)",
+    )
+    parser.add_argument(
+        "--num-ctx",
+        type=int,
+        default=None,
+        help=f"Ollama context tokens (default per client: {DEFAULT_NUM_CTX})",
+    )
     parser.add_argument("--skip-load", action="store_true", help="The corpus is already registered")
     parser.add_argument("--skip-skills", action="store_true", help="Do not load or score skills")
     parser.add_argument(
@@ -753,7 +810,7 @@ def _run(
                 eval_agent.ollama_base_url(),
                 args.model,
                 {
-                    "num_ctx": eval_agent.OLLAMA_NUM_CTX,
+                    "num_ctx": num_ctx_for(args),
                     "num_batch": eval_agent.OLLAMA_NUM_BATCH,
                 },
             )
@@ -765,7 +822,10 @@ def _run(
                 work / "tasks.log",
             )
             durations["tasks"] = seconds / 60
-            tasks = json.loads(output.read_text(encoding="utf-8"))
+            tasks = add_clean_completion(
+                json.loads(output.read_text(encoding="utf-8")), load_corpus(args.corpus)
+            )
+            output.write_text(json.dumps(tasks, indent=2) + "\n", encoding="utf-8")
     finally:
         _stop(fake)
         if padded and not args.keep_padding:

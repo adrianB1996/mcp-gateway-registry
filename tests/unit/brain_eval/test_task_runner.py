@@ -240,3 +240,22 @@ class TestAgentRunFromMessages:
         assert run.invocations == ["paystream/refund_payment"]
         assert run.steps == 3
         assert run.final_answer == "Refunded."
+
+    def test_gateway_searches_and_skill_fetches_are_recorded(self):
+        messages = [
+            SimpleNamespace(
+                type="ai",
+                content="",
+                tool_calls=[
+                    {"name": "search_registry", "args": {"query": "close the books"}},
+                    {"name": "get_skill_content", "args": {"skill_name": "month-end-close"}},
+                    {"name": "intelligent_tool_finder", "args": {"query": "trial balance"}},
+                    {"name": "list_skills", "args": {}},
+                ],
+            ),
+        ]
+
+        run = run_tasks.agent_run_from_messages(messages)
+
+        assert run.searches == ["close the books", "trial balance"]
+        assert run.skills_read == ["month-end-close"]

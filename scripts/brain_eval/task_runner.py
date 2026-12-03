@@ -48,6 +48,9 @@ class AgentRun(BaseModel):
         default_factory=list, description="Tools the agent asked to call, as server/tool"
     )
     steps: int = Field(default=0, description="Model turns")
+    skills_read: list[str] = Field(
+        default_factory=list, description="Skills the agent fetched with get_skill_content"
+    )
     error: str | None = None
 
 
@@ -113,6 +116,7 @@ class TaskResult(BaseModel):
     searches: list[str]
     invocations: list[str]
     steps: int
+    skills_read: list[str] = Field(default_factory=list)
     final_answer: str
     error: str | None
     elapsed_seconds: float
@@ -232,6 +236,7 @@ def score_task(
         searches=agent_run.searches,
         invocations=agent_run.invocations,
         steps=agent_run.steps,
+        skills_read=agent_run.skills_read,
         final_answer=agent_run.final_answer,
         error=agent_run.error,
         elapsed_seconds=round(elapsed_seconds, 2),

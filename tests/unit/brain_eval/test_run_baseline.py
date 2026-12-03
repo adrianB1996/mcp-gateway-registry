@@ -29,6 +29,8 @@ def _args(tmp_path, **overrides):
         "client_credentials": credentials,
         "corpus": build_corpus.CORPUS_FILE,
         "keep_padding": False,
+        "client": "gateway",
+        "num_ctx": None,
         "registry_url": "http://localhost",
         "fake_base_url": "http://host.docker.internal:9100",
         "allowed_host": "host.docker.internal:9100",
@@ -48,6 +50,7 @@ def _tasks_report(completions):
             "run": 0,
             "completed": done,
             "expected_tools": ["s/a"] * (1 + index % 3),
+            "called": ["s/a"] if done else [],
             "split": "hidden",
             "group": None,
         }
@@ -178,6 +181,19 @@ class TestCommands:
         for expected in ("--every 5", "--timeout 240", "--call-log calls.jsonl", "--arm B"):
             assert expected in joined
 
+    def test_tasks_command_names_the_client_and_its_context(self, tmp_path):
+        gateway = run_baseline._tasks_command(_args(tmp_path), Path("o.json"), Path("c.jsonl"))
+        legacy = run_baseline._tasks_command(
+            _args(tmp_path, client="legacy"), Path("o.json"), Path("c.jsonl")
+        )
+
+        assert gateway[gateway.index("--client") + 1] == "gateway"
+        assert gateway[gateway.index("--num-ctx") + 1] == "32768"
+        assert legacy[legacy.index("--num-ctx") + 1] == "8192"
+
+    def test_an_explicit_context_wins(self, tmp_path):
+        assert run_baseline.num_ctx_for(_args(tmp_path, num_ctx=16384)) == 16384
+
     def test_retrieval_command_skips_load_and_skills_when_asked(self, tmp_path):
         command = run_baseline._retrieval_command(_args(tmp_path), Path("out.json"))
 
@@ -228,10 +244,11 @@ def test_comparison_is_rendered_against_a_filed_baseline(tmp_path):
     (baseline_dir / "report.json").write_text(json.dumps(_tasks_report([0, 0, 1])))
     args = _args(tmp_path, compare_tasks=baseline_dir / "report.json")
 
-    [table] = run_baseline._comparisons(args, None, _tasks_report([1, 0, 1]))
+    table, clean = run_baseline._comparisons(args, None, _tasks_report([1, 0, 1]))
 
     assert "A = 2026-11-28-base" in table
     assert "B = quick-check" in table
+    assert clean.startswith("tasks on clean_completed")
 
 
 def test_each_comparison_is_headed_by_its_kind():
@@ -241,6 +258,26 @@ def test_each_comparison_is_headed_by_its_kind():
 
     assert "### Comparison, retrieval" in text
     assert "### Comparison, tasks" in text
+
+
+def test_a_comparison_on_another_metric_names_it():
+    tables = ["tasks on clean_completed: B = x, A = y"]
+
+    text = run_baseline.render_run_md("r", _metadata(), None, _tasks_report([1]), tables)
+
+    assert "### Comparison, tasks, clean completed" in text
+
+
+def test_clean_completion_is_shown_when_the_report_has_it():
+    report = _tasks_report([1, 0])
+    report["clean_completion"] = 0.5
+    report["tasks"][0]["unrequested_writes"] = ["billright/void_invoice"]
+    report["tasks"][1]["unrequested_writes"] = []
+
+    text = run_baseline.render_run_md("r", _metadata(), None, report, [])
+
+    assert "Clean completion 0.50" in text
+    assert "1 unrequested writes in 1 task runs" in text
 
 
 def test_service_images_reports_tag_and_short_id(monkeypatch):

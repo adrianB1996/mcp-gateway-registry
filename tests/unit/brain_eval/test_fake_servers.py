@@ -36,21 +36,79 @@ def _lines(recorder: CallRecorder) -> list[dict]:
     return [json.loads(line) for line in recorder.path.read_text().splitlines()]
 
 
+def _tool(server, name):
+    return next(tool for tool in server.tools if tool.name == name)
+
+
+def _server(corpus, name):
+    return next(server for server in corpus.servers if server.name == name)
+
+
 class TestCannedResult:
-    def test_returns_the_same_result_for_the_same_call(self):
-        assert canned_result("s", "post_adjustment", {"a": 1}) == canned_result(
-            "s", "post_adjustment", {"a": 1}
+    def test_returns_the_same_result_for_the_same_call(self, ledgerline):
+        tool = _tool(ledgerline, "get_account_balance")
+        arguments = {"account": "1000", "period": "2026-10"}
+
+        assert canned_result(ledgerline, tool, arguments) == canned_result(
+            ledgerline, tool, arguments
         )
 
-    def test_returns_items_for_list_shaped_tools(self):
-        result = canned_result("s", "list_journal_entries", {})
+    def test_returns_a_different_record_for_different_arguments(self, ledgerline):
+        tool = _tool(ledgerline, "get_account_balance")
+
+        first = canned_result(ledgerline, tool, {"account": "1000", "period": "2026-10"})
+        second = canned_result(ledgerline, tool, {"account": "2000", "period": "2026-10"})
+
+        assert first["record"]["id"] != second["record"]["id"]
+
+    def test_returns_one_record_of_the_item_type_for_a_single_read(self, corpus):
+        shipright = _server(corpus, "shipright")
+
+        result = canned_result(shipright, _tool(shipright, "track_shipment"), {"order_id": "A1"})
+
+        record = result["record"]
+        assert record["order_id"] == "A1"
+        assert record["type"] == "shipment"
+        assert {"id", "status", "updated_at", "due_date"} <= record.keys()
+        assert result["summary"]
+
+    def test_returns_several_records_for_list_shaped_tools(self, ledgerline):
+        result = canned_result(ledgerline, _tool(ledgerline, "list_journal_entries"), {})
 
         assert len(result["items"]) == 3
+        assert len({item["id"] for item in result["items"]}) == 3
+        assert result["has_more"] is False
 
-    def test_echoes_the_input_for_action_tools(self):
-        result = canned_result("s", "lock_period", {"period": "2026-10"})
+    @pytest.mark.parametrize(
+        ("server_name", "tool_name"),
+        [
+            ("closeboard", "accrual_report"),
+            ("contractvault", "find_contract"),
+            ("filestore", "read_csv"),
+            ("shipright", "late_deliveries"),
+        ],
+    )
+    def test_treats_a_tool_described_as_a_list_as_list_shaped(self, corpus, server_name, tool_name):
+        server = _server(corpus, server_name)
 
+        result = canned_result(server, _tool(server, tool_name), {})
+
+        assert "items" in result
+
+    def test_confirms_a_write_with_a_reference_and_its_input(self, ledgerline):
+        result = canned_result(ledgerline, _tool(ledgerline, "lock_period"), {"period": "2026-10"})
+
+        assert result["status"] == "done"
+        assert result["reference"].startswith("lock-")
         assert result["input"] == {"period": "2026-10"}
+        assert "record" not in result
+
+    def test_every_core_tool_gets_a_json_result(self, corpus):
+        for server in corpus.servers:
+            for tool in server.tools:
+                result = canned_result(server, tool, {"id": "x"})
+
+                assert json.loads(json.dumps(result))["ok"] is True
 
 
 class TestServerOverMcp:

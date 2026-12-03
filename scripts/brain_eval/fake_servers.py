@@ -4,7 +4,10 @@
 One process serves each server in a corpus file at ``/<server-name>/mcp`` over
 streamable HTTP. Each server lists its tools with the exact schemas from the
 corpus, answers every call with a canned result, and appends the call to a JSON
-Lines log. The eval harness reads that log to check which tools an agent called
+Lines log. Reads return small, deterministic records built from the server's
+item noun and the call's arguments; writes confirm the action with an id. The
+data is made up but shaped like a real answer, so an agent that asks a question
+gets one and can stop. The eval harness reads that log to check which tools an agent called
 and with what arguments.
 
 Register the servers in a local registry with their ``proxy_pass_url`` pointing
@@ -19,7 +22,7 @@ Usage:
         --corpus /tmp/brain-eval/corpus_1000.json --host 172.17.0.1 \\
         --allowed-host 172.17.0.1:9100 --allowed-host host.docker.internal:9100
 
-The servers hold no data and check no credentials. They exist for local eval
+The servers store nothing between calls and check no credentials. They exist for local eval
 runs only, so they bind to 127.0.0.1 unless told otherwise.
 """
 
@@ -32,7 +35,7 @@ import sys
 import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +52,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 from brain_eval.build_corpus import CORPUS_FILE  # noqa: E402
 from brain_eval.corpus import Corpus  # noqa: E402
 from brain_eval.corpus import Server as CorpusServer  # noqa: E402
+from brain_eval.corpus import Tool as CorpusTool  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -61,6 +65,14 @@ DEFAULT_PORT: int = 9100
 DEFAULT_LOG: str = "brain-eval-calls.jsonl"
 MCP_PATH: str = "/mcp"
 LIST_RESULT_SIZE: int = 3
+# Tools whose name or description starts with one of these return a list of records.
+LIST_NAME_PREFIXES: tuple[str, ...] = ("list_", "search", "find_")
+LIST_DESCRIPTION_VERBS: frozenset[str] = frozenset({"list", "find", "search", "read"})
+# Canned records use fixed dates and statuses so a rerun sees identical data.
+REFERENCE_DATE: date = date(2026, 11, 20)
+DATE_SPREAD_DAYS: int = 28
+RECORD_STATUSES: tuple[str, ...] = ("open", "in progress", "pending approval", "complete")
+AMOUNT_RANGE_CENTS: int = 500_000
 LOCAL_HOSTS: tuple[str, ...] = ("127.0.0.1:*", "localhost:*", "[::1]:*")
 
 
@@ -106,26 +118,110 @@ def _stable_id(
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:10]
 
 
+def _hash_number(
+    *parts: str,
+) -> int:
+    """Return a deterministic number for the given parts, for picking canned values."""
+    return int(_stable_id(*parts), 16)
+
+
+def _is_list_tool(
+    tool: CorpusTool,
+) -> bool:
+    """Return True when a read-only tool answers with several records."""
+    first_word = tool.description.split(" ", 1)[0].lower()
+    return tool.name.startswith(LIST_NAME_PREFIXES) or first_word in LIST_DESCRIPTION_VERBS
+
+
+def _record(
+    server: CorpusServer,
+    arguments: dict[str, Any],
+    seed: str,
+) -> dict[str, Any]:
+    """Build one plausible record of the server's item type.
+
+    The call's own arguments are echoed so the record answers what was asked,
+    and every other value is derived from ``seed`` so the same call always gets
+    the same record.
+    """
+    number = _hash_number(seed)
+    record_id = f"{server.item_noun.replace(' ', '-')}-{_stable_id(seed)[:6]}"
+    updated = REFERENCE_DATE - timedelta(days=number % DATE_SPREAD_DAYS)
+    due = REFERENCE_DATE + timedelta(days=number % DATE_SPREAD_DAYS)
+    return {
+        **arguments,
+        "id": record_id,
+        "type": server.item_noun,
+        "name": f"{server.item_noun.capitalize()} {record_id.rsplit('-', 1)[-1].upper()}",
+        "status": RECORD_STATUSES[number % len(RECORD_STATUSES)],
+        "amount": round((number % AMOUNT_RANGE_CENTS) / 100, 2),
+        "owner": f"user{number % 50 + 1}@example.com",
+        "updated_at": updated.isoformat(),
+        "due_date": due.isoformat(),
+    }
+
+
+def _read_result(
+    server: CorpusServer,
+    tool: CorpusTool,
+    arguments: dict[str, Any],
+    call_id: str,
+) -> dict[str, Any]:
+    """Return records for a read: a short list for list-shaped tools, else one."""
+    if not _is_list_tool(tool):
+        record = _record(server, arguments, call_id)
+        return {"record": record, "summary": f"{record['name']} is {record['status']}."}
+    items = [_record(server, arguments, f"{call_id}|{index}") for index in range(LIST_RESULT_SIZE)]
+    noun = server.item_noun
+    return {
+        "items": items,
+        "total": len(items),
+        "has_more": False,
+        "summary": f"Found {len(items)} {noun} records.",
+    }
+
+
+def _write_result(
+    server: CorpusServer,
+    tool: CorpusTool,
+    arguments: dict[str, Any],
+    call_id: str,
+) -> dict[str, Any]:
+    """Confirm a write with a stable id and the values it was given."""
+    reference = f"{tool.name.split('_', 1)[0]}-{call_id[:8]}"
+    return {
+        "status": "done",
+        "reference": reference,
+        "input": arguments,
+        "summary": f"{tool.name} succeeded on {server.title}; reference {reference}.",
+    }
+
+
 def canned_result(
-    server: str,
-    tool: str,
+    server: CorpusServer,
+    tool: CorpusTool,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Return a plausible, deterministic result for a call.
 
-    List-shaped tools return a few items so an agent has something to act on
-    next; everything else confirms the action with a stable id.
+    Reads return records shaped like the server's item type, so an agent that
+    asked a question gets an answer to act on; writes confirm the action with a
+    stable reference. The same call always gets the same result.
+
+    Args:
+        server: The corpus server that owns the tool.
+        tool: The tool that was called.
+        arguments: The call's arguments.
+
+    Returns:
+        A JSON-serialisable result with ``ok``, ``server``, ``tool`` and a summary.
     """
-    call_id = _stable_id(server, tool, json.dumps(arguments, sort_keys=True, default=str))
-    result: dict[str, Any] = {"ok": True, "server": server, "tool": tool, "id": f"{tool}-{call_id}"}
-    if tool.startswith(("list_", "search", "items_", "late_", "upcoming_", "devices_", "stale_")):
-        result["items"] = [
-            {"id": f"{server}-{_stable_id(call_id, str(index))}", "name": f"Example {index + 1}"}
-            for index in range(LIST_RESULT_SIZE)
-        ]
+    call_id = _stable_id(server.name, tool.name, json.dumps(arguments, sort_keys=True, default=str))
+    result: dict[str, Any] = {"ok": True, "server": server.name, "tool": tool.name}
+    if tool.read_only:
+        result.update(_read_result(server, tool, arguments, call_id))
     else:
-        result["message"] = f"{tool} completed"
-        result["input"] = arguments
+        result.update(_write_result(server, tool, arguments, call_id))
     return result
 
 
@@ -158,7 +254,7 @@ def build_server(
         An MCP server that lists the tools and answers calls with canned results.
     """
     tools = _mcp_tools(server)
-    names = {tool.name for tool in tools}
+    corpus_tools = {tool.name: tool for tool in server.tools}
 
     async def _list_tools(
         ctx: Any,
@@ -171,14 +267,14 @@ def build_server(
         params: types.CallToolRequestParams,
     ) -> types.CallToolResult:
         arguments = dict(params.arguments or {})
-        known = params.name in names
+        known = params.name in corpus_tools
         await recorder.record(server.name, params.name, arguments, known)
         if not known:
             message = f"Unknown tool '{params.name}' on {server.name}"
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text=message)], isError=True
             )
-        payload = canned_result(server.name, params.name, arguments)
+        payload = canned_result(server, corpus_tools[params.name], arguments)
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=json.dumps(payload))],
             structuredContent=payload,

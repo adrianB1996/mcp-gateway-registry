@@ -9,7 +9,7 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `metrics.py` | NDCG@10, recall@10, MRR, top-1 hits, task completion and a paired bootstrap interval, shared by every eval arm |
 | `corpus.py` | Builds the frozen corpus from the domain files: generic colliding tools, tasks, lookups, collision cases and filler servers |
 | `build_corpus.py` | Writes `tests/fixtures/brain_eval/corpus.json`, `manifest.json` and one SKILL.md per skill, and checks they are up to date |
-| `fake_servers.py` | Serves every corpus server as a fake MCP server at `/<server>/mcp` and logs each call it receives |
+| `fake_servers.py` | Serves every corpus server as a fake MCP server at `/<server>/mcp`, logs each call it receives, and answers with deterministic made-up data: records of the server's item type for a read, a confirmation with a reference for a write |
 | `harness.py` | Registers the corpus in a registry, runs the lookups and collision queries through search, and scores them |
 | `run_retrieval.py` | The command that runs the harness against a local registry and writes the baseline report |
 | `task_runner.py` | Runs an agent on each task, reads the calls each task added to the fake servers' log, and scores them |
@@ -65,6 +65,21 @@ uv run python scripts/brain_eval/run_baseline.py --name scale-10000-arm-a --ever
 ```
 
 If a run stops before its clean-up, remove the filler servers with `run_retrieval.py --remove-padding --corpus <file>`.
+
+### Clean completion
+
+A task counts as completed when the agent called every tool it expects, whatever else it called. Clean completion also requires no call to a tool that changes something (`read_only` false in the corpus) unless the task expects it. `run_baseline.py` adds it to each task report and compares on it too; for reports filed earlier:
+
+```bash
+uv run python scripts/brain_eval/clean_completion.py evaluations/knowledge-graph-search/runs/*/tasks.json
+uv run python scripts/brain_eval/compare_runs.py base/tasks.json new/tasks.json --metric clean_completed
+```
+
+### The eval agent is a generic client of the gateway
+
+The gateway serves clients that cannot be changed, such as Claude, ChatGPT and Copilot, so the eval agent sees what they see. By default (`--client gateway`), `gateway_client.py` lists the gateway's MCP tools at run time (`search_registry`, `get_skill_content` and the rest, with the gateway's own descriptions) and puts the gateway's server instructions in a short neutral prompt that says nothing about how to search. The one stand-in is `invoke_mcp_tool`, for calling a tool on a server the agent discovered, which a real client would first add to its configuration. Each task result records the agent's registry searches and the skills it fetched.
+
+The gateway's tool list and each `search_registry` result are large, so this client runs with a 32,768-token context. `--client legacy` restores the agent's own search tool and coached prompt with an 8,192-token context, to reproduce runs filed before the change ([finding 29](../../eval_docs/knowledge-graph-search/findings-log.md#29-improvements-must-come-from-the-gateway-not-the-agent)).
 
 The sections below run each step by hand.
 

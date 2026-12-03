@@ -63,6 +63,7 @@ from brain_eval.auth import (  # noqa: E402
 )
 from brain_eval.build_corpus import CORPUS_FILE, MANIFEST_FILE  # noqa: E402
 from brain_eval.fake_servers import DEFAULT_LOG, load_corpus  # noqa: E402
+from brain_eval.gateway_client import GatewayError, client_prompt, load_gateway  # noqa: E402
 from brain_eval.harness import HarnessError  # noqa: E402
 from brain_eval.run_retrieval import (  # noqa: E402
     DEFAULT_REGISTRY_URL,
@@ -97,7 +98,20 @@ DEFAULT_MODEL: str = "nemotron-3.5-lightning:30b"
 DEFAULT_MAX_STEPS: int = 25
 OLLAMA_TAGS_TIMEOUT_SECONDS: float = 5.0
 SEARCH_TOOL: str = "search_registry_tools"
-# The eval's own system prompt. The stock agents/system_prompt.txt tells the
+# Registry searches, whichever client made them: the legacy agent's own tool, and
+# the gateway's search_registry and its deprecated finder. Each takes "query".
+SEARCH_TOOLS: frozenset[str] = frozenset(
+    {SEARCH_TOOL, "search_registry", "intelligent_tool_finder"}
+)
+SKILL_CONTENT_TOOL: str = "get_skill_content"
+CLIENTS: tuple[str, ...] = ("gateway", "legacy")
+DEFAULT_CLIENT: str = "gateway"
+# Context tokens per client. The gateway's tool list and instructions take about
+# 2,900 tokens and each search_registry result about 3,600, so 8,192 overflows
+# on the second search; 32,768 leaves room for several. The legacy agent's
+# results are small, and its filed runs used 8,192.
+DEFAULT_NUM_CTX: dict[str, int] = {"gateway": 32768, "legacy": 8192}
+# The legacy client's system prompt. The stock agents/system_prompt.txt tells the
 # model to try its built-in tools first and carries examples for other servers,
 # and with it qwen3:8b answers tasks in prose without searching. The report
 # records this text so two runs can be checked for the same prompt.
@@ -118,16 +132,18 @@ TokenFn = Callable[[], str]
 
 def _record_tool_call(
     call: dict[str, Any],
-    searches: list[str],
-    invocations: list[str],
+    run: AgentRun,
 ) -> None:
-    """Note a search query or a requested tool call from one model tool call."""
+    """Note a registry search, a requested tool call or a skill fetch."""
     args = call.get("args") or {}
-    if call.get("name") == SEARCH_TOOL:
-        searches.append(str(args.get("query", "")))
-    elif call.get("name") == INVOKE_TOOL:
+    name = call.get("name")
+    if name in SEARCH_TOOLS:
+        run.searches.append(str(args.get("query", "")))
+    elif name == INVOKE_TOOL:
         server = str(args.get("server_name", "")).strip().strip("/")
-        invocations.append(f"{server}/{args.get('tool_name', '')}")
+        run.invocations.append(f"{server}/{args.get('tool_name', '')}")
+    elif name == SKILL_CONTENT_TOOL:
+        run.skills_read.append(str(args.get("skill_name", "")))
 
 
 def agent_run_from_messages(
@@ -141,22 +157,17 @@ def agent_run_from_messages(
     Returns:
         The agent's account of the run.
     """
-    searches: list[str] = []
-    invocations: list[str] = []
-    steps = 0
-    final_answer = ""
+    run = AgentRun()
     for message in messages:
         if getattr(message, "type", None) != "ai":
             continue
-        steps += 1
+        run.steps += 1
         for call in getattr(message, "tool_calls", None) or []:
-            _record_tool_call(call, searches, invocations)
+            _record_tool_call(call, run)
         content = getattr(message, "content", "")
         if content:
-            final_answer = content if isinstance(content, str) else json.dumps(content)
-    return AgentRun(
-        final_answer=final_answer, searches=searches, invocations=invocations, steps=steps
-    )
+            run.final_answer = content if isinstance(content, str) else json.dumps(content)
+    return run
 
 
 def ollama_digest(
@@ -190,44 +201,25 @@ def load_eval_agent() -> ModuleType:
     return eval_agent
 
 
-def build_langgraph_agent(
-    provider: str,
-    model_id: str,
-    registry_url: str,
+def _task_function(
+    eval_agent: ModuleType,
+    graph: Any,
+    system_prompt: str,
     token_fn: TokenFn,
     max_steps: int,
 ) -> AgentFn:
-    """Set up the eval agent once and return a callable that runs one task.
+    """Return the callable that runs one task in a fresh conversation.
 
-    Each task starts a fresh conversation with only the system prompt, so no
-    task sees another's history. ``token_fn`` is called before each task, and
-    its token goes to both the registry search client and the tool calls.
-
-    Raises:
-        HarnessError: The model cannot be created or the registry URL is unusable.
+    Each task starts with only the system prompt, so no task sees another's
+    history. ``token_fn`` is called before each task, and its token goes to the
+    registry search client and every MCP call.
     """
-    eval_agent = load_eval_agent()
-    token = token_fn()
-    eval_agent.agent_settings.auth_token = token
-    eval_agent.agent_settings.registry_url = registry_url
-    try:
-        eval_agent._configured_registry_base_url()
-    except eval_agent.AgentConfigError as error:
-        raise HarnessError(str(error)) from error
-    eval_agent.registry_client = eval_agent.RegistryClient(
-        registry_url=registry_url, jwt_token=token
-    )
-    model = eval_agent._create_model(provider, model_id)
-    if model is None:
-        raise HarnessError(f"Could not create a {provider} model for {model_id}")
-    tools = [eval_agent.calculator, eval_agent.search_registry_tools, eval_agent.invoke_mcp_tool]
-    graph = eval_agent.create_react_agent(model, tools)
-    system_prompt = EVAL_SYSTEM_PROMPT.format(current_utc_time=eval_agent.current_utc_time)
 
     async def _run(text: str) -> AgentRun:
         task_token = token_fn()
         eval_agent.agent_settings.auth_token = task_token
-        eval_agent.registry_client.jwt_token = task_token
+        if eval_agent.registry_client is not None:
+            eval_agent.registry_client.jwt_token = task_token
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": text},
@@ -238,6 +230,92 @@ def build_langgraph_agent(
         return agent_run_from_messages(response.get("messages", []))
 
     return _run
+
+
+def _configure_agent(
+    provider: str,
+    model_id: str,
+    registry_url: str,
+    token: str,
+    num_ctx: int,
+) -> tuple[ModuleType, Any]:
+    """Point the eval agent at the registry and return it with its model.
+
+    Raises:
+        HarnessError: The model cannot be created or the registry URL is unusable.
+    """
+    eval_agent = load_eval_agent()
+    # agents/agent.py reads OLLAMA_NUM_CTX when it creates the model, and this
+    # process runs one client, so setting it here sets it for the whole run.
+    eval_agent.OLLAMA_NUM_CTX = num_ctx
+    eval_agent.agent_settings.auth_token = token
+    eval_agent.agent_settings.registry_url = registry_url
+    try:
+        eval_agent._configured_registry_base_url()
+    except eval_agent.AgentConfigError as error:
+        raise HarnessError(str(error)) from error
+    model = eval_agent._create_model(provider, model_id)
+    if model is None:
+        raise HarnessError(f"Could not create a {provider} model for {model_id}")
+    return eval_agent, model
+
+
+async def build_gateway_agent(
+    provider: str,
+    model_id: str,
+    registry_url: str,
+    token_fn: TokenFn,
+    max_steps: int,
+    num_ctx: int,
+) -> tuple[AgentFn, str]:
+    """Set up the eval agent as a generic client of the gateway's MCP server.
+
+    Its tools are the gateway's own, listed at run time, plus the
+    ``invoke_mcp_tool`` stand-in; its prompt is neutral and carries the server's
+    instructions (see gateway_client.py).
+
+    Returns:
+        The task callable, and the prompt template it uses, for the report.
+
+    Raises:
+        HarnessError: The model cannot be created or the gateway cannot be listed.
+    """
+    token = token_fn()
+    eval_agent, model = _configure_agent(provider, model_id, registry_url, token, num_ctx)
+    try:
+        gateway_tools, instructions = await load_gateway(eval_agent, registry_url, token)
+    except GatewayError as error:
+        raise HarnessError(str(error)) from error
+    template = client_prompt(instructions)
+    graph = eval_agent.create_react_agent(model, [*gateway_tools, eval_agent.invoke_mcp_tool])
+    system_prompt = template.format(current_utc_time=eval_agent.current_utc_time)
+    return _task_function(eval_agent, graph, system_prompt, token_fn, max_steps), template
+
+
+def build_langgraph_agent(
+    provider: str,
+    model_id: str,
+    registry_url: str,
+    token_fn: TokenFn,
+    max_steps: int,
+    num_ctx: int = DEFAULT_NUM_CTX["legacy"],
+) -> AgentFn:
+    """Set up the legacy eval agent, with its own search tool and coached prompt.
+
+    Kept to reproduce the runs filed before the gateway client (finding 29).
+
+    Raises:
+        HarnessError: The model cannot be created or the registry URL is unusable.
+    """
+    token = token_fn()
+    eval_agent, model = _configure_agent(provider, model_id, registry_url, token, num_ctx)
+    eval_agent.registry_client = eval_agent.RegistryClient(
+        registry_url=registry_url, jwt_token=token
+    )
+    tools = [eval_agent.calculator, eval_agent.search_registry_tools, eval_agent.invoke_mcp_tool]
+    graph = eval_agent.create_react_agent(model, tools)
+    system_prompt = EVAL_SYSTEM_PROMPT.format(current_utc_time=eval_agent.current_utc_time)
+    return _task_function(eval_agent, graph, system_prompt, token_fn, max_steps)
 
 
 def _parse_args() -> argparse.Namespace:
@@ -318,6 +396,20 @@ def _parse_args() -> argparse.Namespace:
         help=f"LangGraph recursion limit per task (default: {DEFAULT_MAX_STEPS})",
     )
     parser.add_argument(
+        "--client",
+        choices=CLIENTS,
+        default=DEFAULT_CLIENT,
+        help="gateway: a generic client of the gateway's MCP tools with a neutral prompt; "
+        "legacy: the agent's own search tool and the coached prompt, for reproducing runs "
+        f"filed before finding 29 (default: {DEFAULT_CLIENT})",
+    )
+    parser.add_argument(
+        "--num-ctx",
+        type=int,
+        default=None,
+        help=f"Ollama context tokens (default: {DEFAULT_NUM_CTX})",
+    )
+    parser.add_argument(
         "--output", type=Path, default=None, help="Write the JSON report here (default: stdout)"
     )
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
@@ -362,9 +454,16 @@ async def _run(
     model_digest = None
     if args.provider == "ollama":
         model_digest = ollama_digest(load_eval_agent().ollama_base_url(), args.model)
-    agent = build_langgraph_agent(
-        args.provider, args.model, args.registry_url, _token_fn(args), args.max_steps
-    )
+    num_ctx = args.num_ctx or DEFAULT_NUM_CTX[args.client]
+    if args.client == "gateway":
+        agent, prompt = await build_gateway_agent(
+            args.provider, args.model, args.registry_url, _token_fn(args), args.max_steps, num_ctx
+        )
+    else:
+        agent = build_langgraph_agent(
+            args.provider, args.model, args.registry_url, _token_fn(args), args.max_steps, num_ctx
+        )
+        prompt = EVAL_SYSTEM_PROMPT
     results = await run_tasks(tasks, agent, CallLog(args.call_log), args.repeats, args.timeout)
     return build_report(
         results,
@@ -377,7 +476,7 @@ async def _run(
         corpus_sha256=digest,
         split=args.split,
         repeats=args.repeats,
-        system_prompt=EVAL_SYSTEM_PROMPT,
+        system_prompt=prompt,
     )
 
 

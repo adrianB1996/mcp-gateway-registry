@@ -46,7 +46,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-TASK_METRICS: tuple[str, ...] = ("completed",)
+TASK_METRICS: tuple[str, ...] = ("completed", "clean_completed")
 RETRIEVAL_METRICS: tuple[str, ...] = ("ndcg", "recall", "reciprocal_rank", "hit_at_1")
 # Report file names inside an evaluations run folder; such a run is named by its folder.
 RUN_REPORT_NAMES: tuple[str, ...] = ("report.json", "retrieval.json", "tasks.json")
@@ -264,6 +264,20 @@ def run_label(
     return path.parent.name if path.name in RUN_REPORT_NAMES else path.stem
 
 
+def _with_clean_completion(
+    a: dict[str, Any],
+    b: dict[str, Any],
+    corpus_path: Path | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Add clean completion to task reports filed before it existed."""
+    from brain_eval.build_corpus import CORPUS_FILE
+    from brain_eval.clean_completion import add_clean_completion
+    from brain_eval.fake_servers import load_corpus
+
+    corpus = load_corpus(corpus_path or CORPUS_FILE)
+    return add_clean_completion(a, corpus), add_clean_completion(b, corpus)
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Compare two eval reports item by item, with a paired 95% interval.",
@@ -281,6 +295,12 @@ def _parse_args() -> argparse.Namespace:
         help=f"Score to compare: {', '.join(TASK_METRICS)} for tasks (default), "
         f"{', '.join(RETRIEVAL_METRICS)} for retrieval (default ndcg)",
     )
+    parser.add_argument(
+        "--corpus",
+        type=Path,
+        default=None,
+        help="Corpus for clean_completed when a report does not carry it (default: the core corpus)",
+    )
     parser.add_argument("--json", action="store_true", help="Print JSON instead of a table")
     return parser.parse_args()
 
@@ -291,6 +311,8 @@ def main() -> int:
     try:
         a = json.loads(args.baseline.read_text(encoding="utf-8"))
         b = json.loads(args.candidate.read_text(encoding="utf-8"))
+        if args.metric == "clean_completed":
+            a, b = _with_clean_completion(a, b, args.corpus)
         result = compare(a, b, args.metric, run_label(args.baseline), run_label(args.candidate))
     except (OSError, json.JSONDecodeError, CompareError) as error:
         logger.error(str(error))

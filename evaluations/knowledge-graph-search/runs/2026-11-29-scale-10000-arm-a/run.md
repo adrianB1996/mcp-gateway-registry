@@ -22,7 +22,7 @@ Retrieval moves only in tool capability: NDCG@10 falls from 0.68 to 0.61 (paired
 | Durations | retrieval 12.6 min, tasks 13.5 min |
 
 ```bash
-uv run python scripts/brain_eval/run_baseline.py --name scale-10000-arm-a --every 5 --corpus C:/Users/rianb/AppData/Local/Temp/claude/cc6c40e48a29dde2/3c19c081-9d94-40b0-b016-2b1ad66652ff/scratchpad/brain-eval-padded/corpus_10000.json --skill-base-url https://github.com/adrianB1996/mcp-gateway-registry/blob/main/tests/fixtures/brain_eval/skills --compare-retrieval evaluations/knowledge-graph-search/runs/2026-11-29-arm-a-phase1-base/retrieval.json --compare-tasks evaluations/knowledge-graph-search/runs/2026-11-29-quick-repro-merged/tasks.json
+uv run python scripts/brain_eval/run_baseline.py --name scale-10000-arm-a --every 5 --corpus /tmp/brain-eval/corpus_10000.json --skill-base-url https://github.com/adrianB1996/mcp-gateway-registry/blob/main/tests/fixtures/brain_eval/skills --compare-retrieval evaluations/knowledge-graph-search/runs/2026-11-29-arm-a-phase1-base/retrieval.json --compare-tasks evaluations/knowledge-graph-search/runs/2026-11-29-quick-repro-merged/tasks.json
 ```
 
 ## Results
