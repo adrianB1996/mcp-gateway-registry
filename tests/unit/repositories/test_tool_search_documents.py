@@ -58,6 +58,7 @@ def _tool_collection(stored: list[dict] | None = None) -> MagicMock:
     collection.find = MagicMock(return_value=_cursor(stored or []))
     collection.bulk_write = AsyncMock()
     collection.delete_many = AsyncMock(return_value=MagicMock(deleted_count=0))
+    collection.update_many = AsyncMock(return_value=MagicMock(modified_count=0))
     return collection
 
 
@@ -225,13 +226,46 @@ class TestSyncToolDocuments:
         assert "Failed to index tool documents for server '/ledgerline'" in caplog.text
 
     @pytest.mark.asyncio
-    async def test_switched_off_writes_nothing(self, monkeypatch):
+    async def test_switched_off_writes_and_embeds_nothing(self, monkeypatch):
         monkeypatch.setattr(settings, "search_tool_documents_enabled", False)
         collection = _tool_collection()
+        repo = _repo(collection)
+        repo._embed_texts = AsyncMock()
+
+        await repo._sync_tool_documents("/ledgerline", _LEDGER, _LEDGER["tool_list"], True)
+
+        collection.find.assert_not_called()
+        collection.bulk_write.assert_not_called()
+        repo._embed_texts.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("is_enabled", [True, False])
+    async def test_switched_off_still_copies_the_enabled_flag_and_status(
+        self, monkeypatch, is_enabled
+    ):
+        monkeypatch.setattr(settings, "search_tool_documents_enabled", False)
+        collection = _tool_collection()
+        collection.update_many = AsyncMock(return_value=MagicMock(modified_count=2))
+        server = {**_LEDGER, "status": "deprecated"}
+
+        await _repo(collection)._sync_tool_documents("/ledgerline", server, [], is_enabled)
+
+        collection.update_many.assert_awaited_once_with(
+            {"server_path": "/ledgerline"},
+            {"$set": {"is_enabled": is_enabled, "status": "deprecated"}},
+        )
+
+    @pytest.mark.asyncio
+    async def test_switched_off_state_update_failures_are_logged_not_raised(
+        self, monkeypatch, caplog
+    ):
+        monkeypatch.setattr(settings, "search_tool_documents_enabled", False)
+        collection = _tool_collection()
+        collection.update_many = AsyncMock(side_effect=RuntimeError("db down"))
 
         await _repo(collection)._sync_tool_documents("/ledgerline", _LEDGER, [], True)
 
-        collection.find.assert_not_called()
+        assert "Failed to update tool document state for '/ledgerline'" in caplog.text
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("unchanged_server", [False, True])

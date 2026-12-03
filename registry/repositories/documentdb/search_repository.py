@@ -1109,8 +1109,14 @@ class DocumentDBSearchRepository(SearchRepositoryBase):
         Failures are logged, not raised. Tool documents are derived from the
         server record, the next index_server call rebuilds them, and while they
         are missing, search ranks tools inside server hits as before.
+
+        While tool documents are switched off, nothing is written or embedded,
+        but documents left from when they were on still get the server's
+        enabled flag and status. Otherwise a server enabled or disabled in that
+        time would keep its old flag in search once they are switched back on.
         """
         if not settings.search_tool_documents_enabled:
+            await self._update_tool_document_state(server_path, server_info, is_enabled)
             return
         started = time.perf_counter()
         try:
@@ -1154,6 +1160,36 @@ class DocumentDBSearchRepository(SearchRepositoryBase):
             # because its derived tool documents could not be written.
             logger.error(
                 f"Failed to index tool documents for server '{server_path}': {e}",
+                exc_info=True,
+            )
+
+    async def _update_tool_document_state(
+        self,
+        server_path: str,
+        server_info: dict[str, Any],
+        is_enabled: bool,
+    ) -> None:
+        """Copy a server's enabled flag and status onto its existing tool documents."""
+        try:
+            collection = await self._get_tool_collection()
+            result = await collection.update_many(
+                {"server_path": server_path},
+                {
+                    "$set": {
+                        "is_enabled": is_enabled,
+                        "status": server_info.get("status", "active"),
+                    }
+                },
+            )
+            if result.modified_count:
+                logger.info(
+                    f"Updated the state of {result.modified_count} tool documents "
+                    f"for '{server_path}' while tool documents are off"
+                )
+        except Exception as e:
+            # Broad on purpose, as in _sync_tool_documents.
+            logger.error(
+                f"Failed to update tool document state for '{server_path}': {e}",
                 exc_info=True,
             )
 
