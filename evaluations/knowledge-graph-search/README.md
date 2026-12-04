@@ -52,7 +52,9 @@ The retrieval gain does not reach the agent: its own queries already found most 
 | 2026-11-30 | [gateway-arm-a-tasks](runs/2026-11-30-gateway-arm-a-tasks/run.md) | Whole tasks, 222, gateway client | `nemotron-3.5-lightning` | Arm A: completion 0.635, clean 0.595; 70 tasks loop on the fake servers' empty answers, so not a baseline |
 | 2026-11-30 | [gateway-arm-b-tasks](runs/2026-11-30-gateway-arm-b-tasks/run.md) | Whole tasks, 222, gateway client | `nemotron-3.5-lightning` | Arm B: completion 0.635, the same as arm A; clean 0.586; 68 tasks loop, so not a baseline |
 | 2026-12-03 | [gateway-realistic-arm-a](runs/2026-12-03-gateway-realistic-arm-a/run.md) | Whole tasks, 222, gateway client, realistic fake servers | `nemotron-3.5-lightning` | Arm A baseline for the gateway client: completion 0.644, clean 0.626; 41 loops, against 70 with empty answers |
-| 2026-12-03 | [gateway-realistic-arm-b](runs/2026-12-03-gateway-realistic-arm-b/run.md) | Whole tasks, 222, gateway client, realistic fake servers | `nemotron-3.5-lightning` | Arm B: completion 0.662 (+0.018, interval -0.027 to +0.068), clean 0.644; within noise. Baseline for Phase 2 |
+| 2026-12-03 | [gateway-realistic-arm-b](runs/2026-12-03-gateway-realistic-arm-b/run.md) | Whole tasks, 222, gateway client, realistic fake servers | `nemotron-3.5-lightning` | Arm B: completion 0.662 (+0.018, interval -0.027 to +0.068), clean 0.644; within noise. Replaced as Phase 2's baseline by corpus-v2-arm-b |
+| 2026-12-03 | [corpus-v2-arm-b](runs/2026-12-03-corpus-v2-arm-b/run.md) | Retrieval and whole tasks, 284, extended corpus, gateway client | `nemotron-3.5-lightning` | Arm B: NDCG@10 +0.065 (interval +0.043 to +0.088), near-duplicate top-1 0.80 against 0.40; completion 0.662 (+0.032, interval -0.004 to +0.067). Phase 2's baseline; two scan-disabled servers enabled, flagged |
+| 2026-12-04 | [corpus-v2-arm-a](runs/2026-12-04-corpus-v2-arm-a/run.md) | Retrieval and whole tasks, 284, extended corpus, gateway client | `nemotron-3.5-lightning` | Arm A: completion 0.630, clean 0.609; 30 of 32 developer-docs tasks loop (finding 36) |
 
 ## Checking a change
 

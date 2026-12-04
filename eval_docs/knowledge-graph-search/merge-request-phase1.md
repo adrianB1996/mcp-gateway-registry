@@ -1,6 +1,6 @@
 # Merge request draft: Phase 1a, per-tool search documents
 
-Kept current as the work goes on; the final merge request description is written from this. Updated 2026-12-03.
+Kept current as the work goes on; the final merge request description is written from this. Updated 2026-12-04.
 
 ## Branch
 
@@ -30,23 +30,25 @@ This change gives every model-visible tool its own search document, embedded fro
 
 ## Results
 
-Arm B against arm A on the same build, local stack, `nemotron-3.5-lightning:30b` for whole tasks ([findings 25 to 32](findings-log.md#25-per-tool-documents-fix-the-retrieval-gap-at-every-scale)):
+Arm B against arm A on the same build, local stack, `nemotron-3.5-lightning:30b` for whole tasks ([findings 25 to 35](findings-log.md#25-per-tool-documents-fix-the-retrieval-gap-at-every-scale)):
 
 | Test | Before | After |
 |---|---|---|
 | Tool capability top-1, core corpus | 0.33 | 0.85 (NDCG@10 +0.21, interval +0.12 to +0.30) |
 | Same at 1,000 and 10,000 tools | 0.33, 0.33 | 0.85, 0.76 (NDCG@10 +0.26 and +0.23) |
 | Collision cases where the right server's copy is missing | 20 of 40 | 2 of 40 (3 at 10,000 tools) |
+| Real vendors' overlapping documentation tools, top-1 | 0.40 | 0.80 (NDCG@10 +0.23, interval +0.12 to +0.35) |
 | Server purpose, skill, tool name lookups | 0.85, 0.94, 0.94 | unchanged, unchanged, +0.004 NDCG@10 |
 | Whole-task completion, 222 tasks | 0.640 | 0.649 (interval -0.04 to +0.06): no measurable change |
 | Same, generic gateway client | 0.644 | 0.662 (interval -0.03 to +0.07): no measurable change |
 | Clean completion, generic gateway client | 0.626 | 0.644 (interval -0.03 to +0.07) |
+| Completion, extended corpus of 284 tasks, generic gateway client | 0.630 | 0.662 (interval -0.004 to +0.067) |
 | Index time, 10,000-tool corpus | | about two minutes more, for the tool embeddings |
 
 ### What the results mean
 
 - **Search got much better at finding tools.** A tool described in a user's own words comes first 85% of the time instead of 33%, and the right server's copy of a generic tool is almost never missing. Nothing else got worse, and the cost is about two minutes of extra indexing at 10,000 tools.
-- **Agents did not finish more tasks.** Two different eval agents, one with a task-focused prompt and one that sees only what Claude, ChatGPT or Copilot would see through the gateway, both show a gain within noise. Any gain sits in single-tool tasks; three-tool tasks complete 28% of the time on both arms ([finding 32](findings-log.md#32-with-realistic-data-the-gateway-client-runs-are-the-baseline-and-phase-1a-still-does-not-move-completion)).
+- **Agents did not finish more tasks.** Two different eval agents, one with a task-focused prompt and one that sees only what Claude, ChatGPT or Copilot would see through the gateway, both show a gain within noise, and so does a third pair of runs on a corpus extended with six real documentation servers. All three lean the same way, so a small gain of a few hundredths is likely. Any gain sits in single-tool tasks; three-tool tasks complete 28% of the time on both arms ([finding 32](findings-log.md#32-with-realistic-data-the-gateway-client-runs-are-the-baseline-and-phase-1a-still-does-not-move-completion)).
 - **Why:** the agent's own queries were already close to tool names, so today's search found most tools it asked for. Its misses are steps the request never names, such as the trial balance in "close the books", and no search can return a result for a query nobody makes ([finding 26](findings-log.md#26-the-retrieval-gain-does-not-reach-the-agent)).
 - **So the change is offered for its retrieval gain.** It removes a real failure, the wrong server's copy of a tool, which matters more as servers overlap, and it shows that the remaining gap is knowing which tools a goal involves. That is what Phase 2's memory is for.
 
