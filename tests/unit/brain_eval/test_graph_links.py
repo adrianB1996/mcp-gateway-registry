@@ -5,8 +5,11 @@ from brain_eval.graph_links import (
     MAX_SHARED_TOOLS,
     ToolInfo,
     build_links,
+    combine,
     expand,
     expand_by_goal,
+    link_groups,
+    link_scores,
     score_task,
 )
 
@@ -88,6 +91,36 @@ class TestExpand:
 
     def test_adds_remembered_tools_up_to_the_limit(self):
         assert expand_by_goal(["a"], ["a", "b", "c"], limit=1) == ["b"]
+
+
+class TestCombine:
+    def test_link_groups_links_every_pair_in_a_chain(self):
+        links = link_groups([["a", "b", "a"], ["b", "c"]])
+
+        assert links["a"] == {"b": 1.0}
+        assert links["b"] == {"a": 1.0, "c": 1.0}
+
+    def test_link_scores_skip_tools_already_shown(self):
+        assert link_scores(["a", "b"], {"a": {"b": 1.0, "c": 2.0}}) == {"c": 2.0}
+
+    def test_scales_each_kind_by_its_best_score_before_summing(self):
+        scored = {"params": {"x": 100.0, "y": 50.0}, "follows": {"y": 1.0}}
+
+        result = combine(scored, {"params": 1.0, "follows": 1.0}, limit=2)
+
+        assert result == ["y", "x"]
+
+    def test_weights_change_the_order_and_missing_kinds_are_left_out(self):
+        scored = {"params": {"x": 1.0}, "memory": {"y": 1.0}, "skills": {"z": 9.0}}
+
+        result = combine(scored, {"params": 1.0, "memory": 2.0}, limit=5)
+
+        assert result == ["y", "x"]
+
+    def test_caps_the_added_tools_and_ignores_empty_kinds(self):
+        scored = {"params": {"x": 3.0, "y": 2.0, "z": 1.0}, "follows": {}}
+
+        assert combine(scored, {"params": 1.0, "follows": 1.0}, limit=2) == ["x", "y"]
 
 
 class TestScoreTask:

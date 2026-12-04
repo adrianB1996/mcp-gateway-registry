@@ -178,15 +178,21 @@ def build_links(
     raise ValueError(f"Unknown link kind '{kind}'; expected one of {LINK_KINDS[:-1]}")
 
 
-def expand(
+def link_groups(
+    groups: Iterable[Iterable[str]],
+) -> Links:
+    """Link the tools inside each group, such as the tools one search's chain led to."""
+    return _link_groups(groups)
+
+
+def link_scores(
     view: list[str],
     links: Links,
-    limit: int,
-) -> list[str]:
-    """Return up to ``limit`` tools linked to a search view, best first.
+) -> dict[str, float]:
+    """Score every tool linked to a search view and not already in it.
 
     A seed's links count more the higher it ranked in the view, so the first
-    result's neighbours lead. Ties go by tool id, so the result is stable.
+    result's neighbours lead.
     """
     scores: dict[str, float] = defaultdict(float)
     shown = set(view)
@@ -194,8 +200,53 @@ def expand(
         for neighbour, weight in links.get(seed, {}).items():
             if neighbour not in shown:
                 scores[neighbour] += weight / (rank + 1)
-    ranked = sorted(scores, key=lambda tool_id: (-scores[tool_id], tool_id))
-    return ranked[:limit]
+    return dict(scores)
+
+
+def _top(
+    scores: dict[str, float],
+    limit: int,
+) -> list[str]:
+    """The ``limit`` best-scored tools; ties go by tool id, so the result is stable."""
+    return sorted(scores, key=lambda tool_id: (-scores[tool_id], tool_id))[:limit]
+
+
+def expand(
+    view: list[str],
+    links: Links,
+    limit: int,
+) -> list[str]:
+    """Return up to ``limit`` tools linked to a search view, best first."""
+    return _top(link_scores(view, links), limit)
+
+
+def combine(
+    scored: dict[str, dict[str, float]],
+    weights: dict[str, float],
+    limit: int,
+) -> list[str]:
+    """Merge several kinds of link into one capped list of added tools.
+
+    Each kind's scores are divided by that kind's best score, so kinds with
+    large raw weights do not drown the others, then summed with ``weights``.
+
+    Args:
+        scored: For each kind, the candidate tools and their scores.
+        weights: Each kind's weight; kinds missing here are left out.
+        limit: How many tools to add at most.
+
+    Returns:
+        Up to ``limit`` tools, best first.
+    """
+    total: dict[str, float] = defaultdict(float)
+    for kind, weight in weights.items():
+        scores = scored.get(kind, {})
+        best = max(scores.values(), default=0.0)
+        if best <= 0:
+            continue
+        for tool_id, score in scores.items():
+            total[tool_id] += weight * score / best
+    return _top(dict(total), limit)
 
 
 def expand_by_goal(
