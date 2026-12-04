@@ -30,7 +30,7 @@ This change gives every model-visible tool its own search document, embedded fro
 
 ## Results
 
-Arm B against arm A on the same build, local stack, `nemotron-3.5-lightning:30b` for whole tasks ([findings 25 to 35](findings-log.md#25-per-tool-documents-fix-the-retrieval-gap-at-every-scale)):
+Arm B against arm A on the same build, local stack, `nemotron-3.5-lightning:30b` for whole tasks ([findings 25 to 37](findings-log.md#25-per-tool-documents-fix-the-retrieval-gap-at-every-scale)):
 
 | Test | Before | After |
 |---|---|---|
@@ -48,7 +48,7 @@ Arm B against arm A on the same build, local stack, `nemotron-3.5-lightning:30b`
 ### What the results mean
 
 - **Search got much better at finding tools.** A tool described in a user's own words comes first 85% of the time instead of 33%, and the right server's copy of a generic tool is almost never missing. Nothing else got worse, and the cost is about two minutes of extra indexing at 10,000 tools.
-- **Agents did not finish more tasks.** Two different eval agents, one with a task-focused prompt and one that sees only what Claude, ChatGPT or Copilot would see through the gateway, both show a gain within noise, and so does a third pair of runs on a corpus extended with six real documentation servers. All three lean the same way, so a small gain of a few hundredths is likely. Any gain sits in single-tool tasks; three-tool tasks complete 28% of the time on both arms ([finding 32](findings-log.md#32-with-realistic-data-the-gateway-client-runs-are-the-baseline-and-phase-1a-still-does-not-move-completion)).
+- **Agents did not finish more tasks.** Two different eval agents, one with a task-focused prompt and one that sees only what Claude, ChatGPT or Copilot would see through the gateway, both show a gain within noise, and so does a third pair of runs on a corpus extended with six real documentation servers. All three lean the same way, so a small gain of a few hundredths is likely; a second arm B run on the extended corpus completed 0.651, so that pair's difference is +0.02 to +0.03 depending on the run ([finding 37](findings-log.md#37-two-identical-arm-b-runs-differ-by-007-on-phase-2s-56-task-slice)). Any gain sits in single-tool tasks; three-tool tasks complete 28% of the time on both arms ([finding 32](findings-log.md#32-with-realistic-data-the-gateway-client-runs-are-the-baseline-and-phase-1a-still-does-not-move-completion)).
 - **Why:** the agent's own queries were already close to tool names, so today's search found most tools it asked for. Its misses are steps the request never names, such as the trial balance in "close the books", and no search can return a result for a query nobody makes ([finding 26](findings-log.md#26-the-retrieval-gain-does-not-reach-the-agent)).
 - **So the change is offered for its retrieval gain.** It removes a real failure, the wrong server's copy of a tool, which matters more as servers overlap, and it shows that the remaining gap is knowing which tools a goal involves. That is what Phase 2's memory is for.
 
