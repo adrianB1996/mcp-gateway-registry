@@ -383,6 +383,12 @@ def _parse_args() -> argparse.Namespace:
         "--split", choices=SPLITS, default="all", help="Tasks to run (default: all)"
     )
     parser.add_argument(
+        "--pause-seconds",
+        type=float,
+        default=0.0,
+        help="Idle seconds between tasks, as a real user would leave (default: 0)",
+    )
+    parser.add_argument(
         "--task-id", action="append", default=[], help="Run only this task; repeatable"
     )
     parser.add_argument("--limit", type=int, default=None, help="Run at most this many tasks")
@@ -477,7 +483,9 @@ async def _run(
             args.provider, args.model, args.registry_url, _token_fn(args), args.max_steps, num_ctx
         )
         prompt = EVAL_SYSTEM_PROMPT
-    results = await run_tasks(tasks, agent, CallLog(args.call_log), args.repeats, args.timeout)
+    results = await run_tasks(
+        tasks, agent, CallLog(args.call_log), args.repeats, args.timeout, args.pause_seconds
+    )
     return build_report(
         results,
         arm=args.arm,

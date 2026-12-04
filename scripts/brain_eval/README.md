@@ -18,6 +18,7 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `replay_views.py` | Replays a task report's search queries against the registry, records what the gateway's `search_registry` showed for each, and scores how often graph links would add the missing tools; also extracts entities per tool with a local model |
 | `attribution.py` | Rules that give each audited tool call to a search (the design's most-recent-search rule, a chain rule, a time window), how to label a sequential run's audit timeline with its tasks, and how to score a rule, with no I/O |
 | `attribution_check.py` | Reads a run's audit timeline from MongoDB or DocumentDB and scores every attribution rule, with and without a pause between tasks |
+| `memory_replay.py` | Replays a run's searches through the registry's personal memory code, with the chain rule and a pause between tasks, to choose `BRAIN_MIN_SCORE` and `BRAIN_INFERRED_MIN_OBS` on the tuning split |
 | `graph_links.py` | The links that replay tests, built from metadata (server, parameters, words, extracted entities, declared skill tools) or from use, and how they widen a search view, with no I/O |
 | `run_baseline.py` | Runs the whole eval in one command: checks the stack, starts the fake servers, runs retrieval, loads the eval model (with retries, since a load sometimes fails) and runs the whole tasks, and files a run folder under `evaluations/` with an auto-written `run.md` |
 
@@ -96,6 +97,23 @@ The gateway serves clients that cannot be changed, such as Claude, ChatGPT and C
 The gateway's tool list and each `search_registry` result are large, so this client runs with a 32,768-token context. `--client legacy` restores the agent's own search tool and coached prompt with an 8,192-token context, to reproduce runs filed before the change ([finding 29](../../eval_docs/knowledge-graph-search/findings-log.md#29-improvements-must-come-from-the-gateway-not-the-agent)).
 
 The sections below run each step by hand.
+
+### Arm C: personal memory
+
+Arm C is arm B with the registry's personal memory on ([docs/brain.md](../../docs/brain.md)). Put these in the gitignored `extra_env/registry.env` and restart the registry:
+
+```bash
+BRAIN_ENABLED=true
+BRAIN_LEARN_INTERVAL_SECONDS=0
+```
+
+The timer is off so that memory learns only when the run asks it to. Then run with `--memory`:
+
+```bash
+uv run python scripts/brain_eval/run_baseline.py --name brain-arm-c-1 --arm C --memory --skip-load     --compare-tasks evaluations/knowledge-graph-search/runs/2026-12-04-docs-text-arm-b/tasks.json
+```
+
+`--memory` clears the eval caller's search history (`DELETE /api/brain/searches`), runs the tuning half with a pause between tasks (`--pause-seconds`, default 35), waits one pause, runs a learning pass (`POST /api/brain/learn`, saved as `learn.json`), then runs the hidden half. The hidden half's report is `tasks.json`; the tuning half's is `tasks-tuning.json`. The pause must be longer than `BRAIN_IDLE_SECONDS`, or the brain joins the end of one task to the start of the next ([finding 39](../../eval_docs/knowledge-graph-search/findings-log.md#39-the-designs-call-attribution-loses-multi-step-goals-a-chain-rule-keeps-them)). Phase 2 is judged on three runs per arm, compared with `compare_runs.py --also-a ... --also-b ...` ([finding 37](../../eval_docs/knowledge-graph-search/findings-log.md#37-two-identical-arm-b-runs-differ-by-007-on-phase-2s-56-task-slice)).
 
 ## Running the baseline locally
 

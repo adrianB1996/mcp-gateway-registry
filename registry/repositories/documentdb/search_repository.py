@@ -1405,6 +1405,18 @@ class DocumentDBSearchRepository(SearchRepositoryBase):
                 self._embedding_unavailable = True
             return None
 
+    async def embed_query(
+        self,
+        query: str,
+    ) -> list[float] | None:
+        """Embed a search query with the index's own model; None when the model is unavailable.
+
+        Used by the brain (registry/brain/) to compare a query with the caller's
+        past searches in the same vector space search uses.
+        """
+        vectors = await self._embed_texts([query], context="brain search query")
+        return vectors[0] if vectors else None
+
     def _retry_max_input_chars(self) -> int:
         """Return the trim target for a retry: the setting, or the model's default."""
         if settings.embeddings_retry_max_input_chars:

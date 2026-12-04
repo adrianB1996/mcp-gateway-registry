@@ -170,6 +170,22 @@ class TestRunTasks:
 
         assert [r.run for r in results] == [0, 0, 1, 1, 2, 2]
 
+    async def test_pauses_between_tasks_but_not_before_the_first(
+        self, corpus, tmp_path, monkeypatch
+    ):
+        pauses = []
+
+        async def fake_sleep(seconds):
+            pauses.append(seconds)
+
+        async def agent(text):
+            return AgentRun()
+
+        monkeypatch.setattr("brain_eval.task_runner.asyncio.sleep", fake_sleep)
+        await run_all(corpus.tasks[:3], agent, CallLog(tmp_path / "c.jsonl"), pause_seconds=35)
+
+        assert pauses == [35, 35]
+
     async def test_repeats_below_one_are_refused(self, task, tmp_path):
         with pytest.raises(ValueError, match="repeats"):
             await run_all([task], None, CallLog(tmp_path / "c.jsonl"), repeats=0)

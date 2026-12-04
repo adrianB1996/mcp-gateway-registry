@@ -56,6 +56,7 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 | 37 | Two identical arm B runs differ by 0.07 on Phase 2's 56-task slice | Open |
 | 38 | A metadata graph helps new goals; a use graph helps repeated ones | Recorded |
 | 39 | The design's call attribution loses multi-step goals; a chain rule keeps them | Decided: chain rule |
+| 40 | Agents' queries for one goal match weakly; memory adds little visibility | Decided: thresholds 0.5 and 1 |
 
 ---
 
@@ -380,3 +381,11 @@ Findings from the eval of the plan in [docs/design/knowledge-graph-search.md](..
 - **So what**: with the design's rule, Phase 2 would remember one step of a multi-step goal and could not show what memory is for. The chain rule depends on people pausing between tasks, which real users do and the eval does not, so the eval must add a pause between tuning tasks for arm C. The thresholds come from a local model's timing; a client with slower turns or slower tools would break chains early, which costs recall but does not mix tasks. The pilot should check them on real traffic.
 - **Action**: Phase 2 uses the chain rule with `BRAIN_CHAIN_GAP_SECONDS=15`, `BRAIN_CHAIN_MAX_SEARCHES=5` and `BRAIN_IDLE_SECONDS=30`. Arm C's tuning half runs with a 35-second pause between tasks (about an hour per run); the hidden half needs none, because learning is frozen then. The design doc's Learning section is updated to match.
 - **Status**: decided: chain rule.
+
+## 40. Agents' queries for one goal match weakly; memory adds little visibility
+
+- **Found**: the agent writes its own short queries, full of the request's names and ids, so two runs of one goal often look unlike each other to the embedding model. In an arm C smoke run, the hidden query "Hooli opportunity proposal sent email" scored 0.21 against the tuning searches for the same goal. A replay of all 529 queries of docs-text-arm-b through the registry's own memory code ([memory-replay](../../evaluations/knowledge-graph-search/runs/2026-12-04-memory-replay/run.md)) shows the design's default threshold, 0.75 with two observations, returns something for 7% of the 56 seen multi-step hidden tasks and makes no missing tool visible. Chosen on the tuning split, 0.5 with one observation returns something for 54% of them, with 48% of the recalled tools ones the task expected, and makes every expected tool visible on 3 more of the 14 tasks that lacked one (0.750 to 0.804). It also returns tools for 45% of unseen-goal tasks, at precision 0.33.
+- **Evidence**: [memory-replay](../../evaluations/knowledge-graph-search/runs/2026-12-04-memory-replay/run.md), `memory.json`; `scripts/brain_eval/memory_replay.py`.
+- **So what**: as a way to show the agent tools it would not otherwise see, memory adds about three tasks of 56, and with about 70% of shown tasks completing, perhaps two completions: below the 0.07 run-to-run noise on that slice (finding 37). Arm C can still differ from this replay in one way the replay cannot measure: `worked_before` presents a set of tools as having worked together, which may change what the agent does with tools it already sees. In docs-text-arm-b, 13 of the 42 seen multi-step tasks that showed every tool still failed. Arm C is the test of that; a result inside the noise would mean memory, built this way, does not help this agent.
+- **Action**: run arm C with `BRAIN_MIN_SCORE=0.5` and `BRAIN_INFERRED_MIN_OBS=1`, now the registry's defaults. If arm C shows nothing, the next lever is the goal key: a query is a poor stand-in for a goal, and the first search of a chain, or the set of tools a chain used, may match better.
+- **Status**: decided: thresholds 0.5 and 1.

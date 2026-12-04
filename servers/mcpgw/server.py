@@ -1168,6 +1168,10 @@ async def search_registry(
       endpoints. The search result carries name, description, tags, owner and
       visibility; pass its path to get_custom_entity to fetch the full record,
       including the attributes its type defines.
+    - worked_before: present only when the registry's personal memory is on.
+      Tools you called before after searches like this one, each with its
+      route (server path) and tool name, and how many of those searches led to
+      them. It holds only your own history, and only tools you can still use.
 
     When you find a useful MCP server, you can use its tools in one of two ways:
     - Keep it (recommended): add the endpoint_url to your MCP client, which
@@ -1364,6 +1368,10 @@ async def search_registry(
             "total_results": total_results,
             "status": "success",
         }
+        # Personal memory: the registry adds these only when BRAIN_ENABLED is on.
+        if isinstance(data, dict) and "worked_before" in data:
+            result["worked_before"] = data.get("worked_before") or []
+            result["search_id"] = data.get("search_id")
         if include_discovery_receipt:
             result["discovery_receipt"] = _build_discovery_receipt(
                 query=query,

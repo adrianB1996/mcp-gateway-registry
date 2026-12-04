@@ -602,10 +602,14 @@ Settings, all off or conservative by default:
 |---|---|
 | `BRAIN_ENABLED` | `false` |
 | `BRAIN_SHARED_ENABLED` | `false` |
-| `BRAIN_MIN_SCORE` | chosen on the tuning half in Phase 2 |
+| `BRAIN_MIN_SCORE` | `0.5`, chosen on the tuning half (finding 40) |
 | `BRAIN_SEARCH_RETENTION_DAYS` | `90` |
 | `BRAIN_REPORT_WINDOW_MINUTES` | `240` |
-| `BRAIN_INFERRED_MIN_OBS` | `2` |
+| `BRAIN_CHAIN_GAP_SECONDS` | `15` (finding 39) |
+| `BRAIN_CHAIN_MAX_SEARCHES` | `5` (finding 39) |
+| `BRAIN_IDLE_SECONDS` | `30` (finding 39) |
+| `BRAIN_LEARN_INTERVAL_SECONDS` | `900`; `0` learns only on request |
+| `BRAIN_INFERRED_MIN_OBS` | `1`, chosen on the tuning half (finding 40) |
 | `BRAIN_SHARED_MIN_USERS` | `3` |
 | `BRAIN_USE_CASE_IDLE_DAYS` | `90` |
 | `BRAIN_REBUILD_DEBOUNCE_SECONDS` | `30` |

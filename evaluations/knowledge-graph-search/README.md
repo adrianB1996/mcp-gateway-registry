@@ -58,6 +58,7 @@ The retrieval gain does not reach the agent: its own queries already found most 
 | 2026-12-04 | [docs-text-arm-b](runs/2026-12-04-docs-text-arm-b/run.md) | Whole tasks, 284, extended corpus, text replies from the docs servers, gateway client | `nemotron-3.5-lightning` | Arm B rerun: docs step-limit hits 30 to 21; completion 0.651, clean 0.630. The 56-task Phase 2 slice moved 0.589 to 0.518 on unchanged tasks (finding 37). Phase 2's baseline; two scan-disabled servers enabled, flagged |
 | 2026-12-04 | [graph-link-replay](runs/2026-12-04-graph-link-replay/run.md) | Replay of docs-text-arm-b's 529 queries, views widened by graph links | `nemotron-3.5-lightning` for entities | Hidden tasks rescued of 39: parameters 14, words 10, model entities 5, declared skill tools 17, memory 5 (5 of 14 on the Phase 2 slice, at a tenth of the added tools). Finding 38 |
 | 2026-12-04 | [attribution-check](runs/2026-12-04-attribution-check/run.md) | Rules for giving tool calls to searches, on docs-text-arm-b's audit timeline | | Design's rule keeps 74% of a task's tools under its goal search (60% multi-step); chain 15s x5 idle 30s keeps 95% (89%) with no leakage, given a 30 s pause between tasks. Finding 39 |
+| 2026-12-04 | [memory-replay](runs/2026-12-04-memory-replay/run.md) | Personal memory thresholds, replayed on docs-text-arm-b's queries | `all-MiniLM-L6-v2` | Design default 0.75/2 recalls almost nothing; chosen 0.5/1 makes every tool visible on 3 more of 56 seen multi-step tasks (0.750 to 0.804), precision 0.48. Finding 40 |
 
 ## Checking a change
 

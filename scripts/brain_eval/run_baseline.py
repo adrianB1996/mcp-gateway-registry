@@ -49,6 +49,7 @@ _REPO_ROOT = _SCRIPTS_DIR.parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+from brain_eval.auth import TokenSource, load_client_credentials  # noqa: E402
 from brain_eval.build_corpus import CORPUS_FILE, MANIFEST_FILE  # noqa: E402
 from brain_eval.clean_completion import CLEAN_METRIC, add_clean_completion  # noqa: E402
 from brain_eval.compare_runs import compare, format_comparison, run_label  # noqa: E402
@@ -94,6 +95,10 @@ DOCKER_TIMEOUT_SECONDS: int = 15
 STACK_SERVICES: tuple[str, ...] = ("registry", "auth-server", "mcpgw-server")
 # Comparisons on these metrics are headed by kind alone; others name the metric.
 DEFAULT_COMPARISON_METRICS: tuple[str, ...] = ("completed", "ndcg")
+# Arm C: idle seconds between tuning tasks, longer than the registry's
+# BRAIN_IDLE_SECONDS (30) so the brain does not join two tasks (finding 39).
+DEFAULT_MEMORY_PAUSE_SECONDS: float = 35.0
+BRAIN_TIMEOUT_SECONDS: float = 300.0
 
 
 class BaselineError(RuntimeError):
@@ -617,6 +622,8 @@ def _tasks_command(
     args: argparse.Namespace,
     output: Path,
     call_log: Path,
+    split: str = "all",
+    pause_seconds: float = 0.0,
 ) -> list[str]:
     return [
         *_python_script("run_tasks.py"),
@@ -631,7 +638,70 @@ def _tasks_command(
         "--call-log", str(call_log),
         "--corpus", str(args.corpus),
         "--output", str(output),
+        "--split", split,
+        "--pause-seconds", str(pause_seconds),
     ]  # fmt: skip
+
+
+def _brain_call(
+    args: argparse.Namespace,
+    method: str,
+    path: str,
+) -> dict[str, Any]:
+    """Call one of the registry's /api/brain routes as the eval's caller.
+
+    Raises:
+        BaselineError: The call failed, usually because the brain is off.
+    """
+    token = TokenSource(load_client_credentials(args.client_credentials)).token(min_seconds=60)
+    url = f"{args.registry_url.rstrip('/')}/api/brain{path}"
+    try:
+        response = httpx.request(
+            method, url, headers={"Authorization": f"Bearer {token}"}, timeout=BRAIN_TIMEOUT_SECONDS
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as error:
+        raise BaselineError(
+            f"{method} {url} failed: {error}. Arm C needs BRAIN_ENABLED=true and "
+            "BRAIN_LEARN_INTERVAL_SECONDS=0 in the registry's environment"
+        ) from error
+    return response.json()
+
+
+def _run_memory_tasks(
+    args: argparse.Namespace,
+    run_dir: Path,
+    call_log: Path,
+    work: Path,
+) -> float:
+    """Arm C: clear memory, run the tuning half, learn, then run the hidden half.
+
+    The hidden half's report is ``tasks.json``; the tuning half's is
+    ``tasks-tuning.json`` and the learning pass's result ``learn.json``.
+
+    Returns:
+        Seconds spent, the pause before learning included.
+    """
+    deleted = _brain_call(args, "DELETE", "/searches")["deleted"]
+    logger.info(f"Brain: cleared {deleted} search records of the eval's caller")
+    seconds = _run_step(
+        "tasks, tuning half",
+        _tasks_command(args, run_dir / "tasks-tuning.json", call_log, "tuning", args.pause_seconds),
+        TASKS_TIMEOUT_SECONDS,
+        work / "tasks-tuning.log",
+    )
+    # Let the last tuning task's chain close before learning.
+    time.sleep(args.pause_seconds)
+    learned = _brain_call(args, "POST", "/learn")
+    (run_dir / "learn.json").write_text(json.dumps(learned, indent=2) + "\n", encoding="utf-8")
+    logger.info(f"Brain learning pass:\n{json.dumps(learned, indent=2)}")
+    seconds += _run_step(
+        "tasks, hidden half",
+        _tasks_command(args, run_dir / "tasks.json", call_log, "hidden"),
+        TASKS_TIMEOUT_SECONDS,
+        work / "tasks.log",
+    )
+    return seconds + args.pause_seconds
 
 
 def num_ctx_for(
@@ -693,6 +763,18 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--skip-retrieval", action="store_true", help="Run whole tasks only")
     parser.add_argument("--skip-tasks", action="store_true", help="Run retrieval only")
+    parser.add_argument(
+        "--memory",
+        action="store_true",
+        help="Arm C: clear the caller's brain history, run the tuning half with a pause "
+        "between tasks, run a learning pass, then run the hidden half (needs BRAIN_ENABLED)",
+    )
+    parser.add_argument(
+        "--pause-seconds",
+        type=float,
+        default=DEFAULT_MEMORY_PAUSE_SECONDS,
+        help=f"With --memory, idle seconds between tuning tasks (default: {DEFAULT_MEMORY_PAUSE_SECONDS:.0f})",
+    )
     parser.add_argument(
         "--client",
         choices=CLIENTS,
@@ -815,12 +897,15 @@ def _run(
                 },
             )
             output = run_dir / "tasks.json"
-            seconds = _run_step(
-                "tasks",
-                _tasks_command(args, output, call_log),
-                TASKS_TIMEOUT_SECONDS,
-                work / "tasks.log",
-            )
+            if args.memory:
+                seconds = _run_memory_tasks(args, run_dir, call_log, work)
+            else:
+                seconds = _run_step(
+                    "tasks",
+                    _tasks_command(args, output, call_log),
+                    TASKS_TIMEOUT_SECONDS,
+                    work / "tasks.log",
+                )
             durations["tasks"] = seconds / 60
             tasks = add_clean_completion(
                 json.loads(output.read_text(encoding="utf-8")), load_corpus(args.corpus)

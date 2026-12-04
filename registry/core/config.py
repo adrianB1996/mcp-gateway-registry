@@ -458,6 +458,37 @@ class Settings(BaseSettings):
     # own collection, so server, agent and skill search is unchanged either way.
     search_tool_documents_enabled: bool = True
 
+    # Personal memory for search (the "brain", docs/brain.md). Off by default.
+    # On: each search_registry call records the query's vector for the caller,
+    # a learning pass matches the caller's audited tool calls to their searches,
+    # and later searches return the tools that worked before as worked_before.
+    # Needs a MongoDB-family storage backend and audit events in MongoDB.
+    brain_enabled: bool = False
+    # Cosine similarity a past search needs to count for a new query. Chosen on
+    # the eval's tuning split (finding 40): agents' own queries for one goal are
+    # far less alike than the goal suggests.
+    brain_min_score: float = Field(default=0.5, ge=0.0, le=1.0)
+    # Matching past searches a tool needs before it is returned (an inferred
+    # match may be a coincidence).
+    brain_inferred_min_obs: int = Field(default=1, ge=1)
+    brain_max_tools: int = Field(default=8, ge=1, le=50)
+    # Past searches read per caller per search, newest first.
+    brain_max_records: int = Field(default=500, ge=1)
+    brain_search_retention_days: int = Field(default=90, ge=1)
+    # Chain rule for matching calls to searches (eval finding 39): a search keeps
+    # the calls of later searches made within the gap, up to the maximum, and the
+    # chain ends at an idle gap or when the window has passed.
+    brain_chain_gap_seconds: float = Field(default=15.0, gt=0)
+    brain_chain_max_searches: int = Field(default=5, ge=1)
+    brain_idle_seconds: float = Field(default=30.0, gt=0)
+    brain_report_window_minutes: int = Field(default=240, ge=1)
+    # Seconds between background learning passes; 0 turns the timer off, and
+    # learning then runs only through POST /api/brain/learn.
+    brain_learn_interval_seconds: int = Field(default=900, ge=0)
+    # Comma-separated server paths whose calls are the gateway's own tools
+    # (search_registry, get_skill_content), not backend tool use.
+    brain_gateway_server_paths: str = "/airegistry-tools"
+
     # Debug aid: log the raw user search query. Off by default because a query is
     # free text a user typed and can contain PII. Turning it on logs the query at
     # INFO in both the registry and mcpgw, and each logs a startup warning so it

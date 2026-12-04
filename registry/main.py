@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from registry.api.agent_routes import router as agent_router
 from registry.api.ans_routes import router as ans_router
 from registry.api.auth0_m2m_routes import router as auth0_m2m_router
+from registry.api.brain_routes import router as brain_router
 from registry.api.config_routes import router as config_router
 from registry.api.custom_entity_routes import router as custom_entity_router
 from registry.api.custom_type_routes import router as custom_type_router
@@ -981,6 +982,11 @@ async def lifespan(app: FastAPI):
 
         await start_update_checker()
 
+        # Personal memory for search; a no-op unless BRAIN_ENABLED is true
+        from registry.brain.hooks import start_brain
+
+        start_brain()
+
     except Exception as e:
         logger.error(f"❌ Failed to initialize services: {e}", exc_info=True)
         raise
@@ -991,6 +997,10 @@ async def lifespan(app: FastAPI):
     # Shutdown tasks
     logger.info("🔄 Shutting down MCP Gateway Registry...")
     try:
+        from registry.brain.hooks import stop_brain
+
+        await stop_brain()
+
         # Stop agent batch worker (issue #956)
         from registry.services.agent_batch_worker import get_agent_batch_worker
 
@@ -1278,6 +1288,8 @@ app.include_router(ans_router, prefix="/api", tags=["ANS Integration"])
 app.include_router(agent_router, prefix="/api", tags=["Agent Management"])
 app.include_router(management_router, prefix="/api")
 app.include_router(search_router, prefix="/api/search", tags=["Semantic Search"])
+if settings.brain_enabled:
+    app.include_router(brain_router, prefix="/api")
 app.include_router(federation_router, prefix="/api", tags=["federation"])
 app.include_router(skill_router, prefix="/api", tags=["skills"])
 app.include_router(config_router, prefix="/api/config", tags=["config"])

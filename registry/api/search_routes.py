@@ -9,6 +9,7 @@ from typing import (
 )
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..audit import set_audit_action
@@ -18,6 +19,7 @@ from ..auth.asset_permissions import (
 )
 from ..auth.dependencies import nginx_proxied_auth
 from ..auth.tool_filter import filter_tools_for_user, tool_allowed_for_user
+from ..brain.hooks import on_search
 from ..constants import DeploymentType
 from ..core.config import DeploymentMode, RegistryMode, settings
 from ..repositories.factory import get_search_repository, get_skill_repository
@@ -773,7 +775,7 @@ async def semantic_search(
     request: SemanticSearchRequest,
     user_context: Annotated[dict, Depends(nginx_proxied_auth)],
     search_repo: SearchRepositoryBase = Depends(get_search_repo),
-) -> SemanticSearchResponse:
+) -> SemanticSearchResponse | JSONResponse:
     """
     Run a semantic search against MCP servers (and their tools) using DocumentDB vector search.
     """
@@ -1380,7 +1382,7 @@ async def semantic_search(
 
     await increment_search_counter()
 
-    return SemanticSearchResponse(
+    response = SemanticSearchResponse(
         query=request.query.strip(),
         servers=filtered_servers,
         tools=filtered_tools,
@@ -1395,6 +1397,13 @@ async def semantic_search(
         total_virtual_servers=len(filtered_virtual_servers),
         total_custom=len(filtered_custom),
     )
+    # Personal memory (registry/brain/): adds search_id and worked_before for the
+    # caller and changes nothing else. Off unless BRAIN_ENABLED, and then the
+    # response is exactly the model above.
+    brain_fields = await on_search(user_context, effective_query, search_repo)
+    if brain_fields is None:
+        return response
+    return JSONResponse({**response.model_dump(mode="json", by_alias=True), **brain_fields})
 
 
 @router.get(

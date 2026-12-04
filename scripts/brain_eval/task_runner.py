@@ -268,6 +268,7 @@ async def run_tasks(
     call_log: CallLog,
     repeats: int = 1,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    pause_seconds: float = 0.0,
 ) -> list[TaskResult]:
     """Run every task ``repeats`` times, one at a time, and score each run.
 
@@ -278,6 +279,9 @@ async def run_tasks(
         repeats: Runs per task. Models that cannot run at temperature 0 need
             several to show the spread.
         timeout_seconds: Limit per task.
+        pause_seconds: Idle time between tasks. Real users pause between tasks
+            and the brain's call matching relies on it (finding 39), so arm C's
+            tuning half runs with a pause longer than BRAIN_IDLE_SECONDS.
 
     Returns:
         One result per task per repeat.
@@ -291,6 +295,8 @@ async def run_tasks(
     total = len(tasks) * repeats
     for run in range(repeats):
         for task in tasks:
+            if results and pause_seconds > 0:
+                await asyncio.sleep(pause_seconds)
             offset = call_log.offset()
             started = time.perf_counter()
             agent_run = await _run_agent(agent, task.text, timeout_seconds)

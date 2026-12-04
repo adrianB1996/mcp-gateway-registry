@@ -1,0 +1,114 @@
+"""Unit tests for the brain service's learning pass and the access adapter."""
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from registry.brain import access
+from registry.brain.learning import Call
+from registry.brain.schemas import SearchRecord, ToolRef
+from registry.brain.service import BrainService
+
+pytestmark = pytest.mark.unit
+
+NOW = datetime(2026, 12, 4, 12, 0, 0, tzinfo=UTC)
+
+
+def _record(minutes_ago, search_id, vector=None, used=None, outcome=None):
+    return SearchRecord(
+        search_id=search_id,
+        caller="alice",
+        created_at=NOW - timedelta(minutes=minutes_ago),
+        vector=vector or [1.0, 0.0],
+        used=used or [],
+        outcome=outcome,
+    )
+
+
+class TestLearnPass:
+    async def test_learns_each_caller_s_closed_searches_and_saves_them(self):
+        search = _record(10, "s1")
+        repository = AsyncMock()
+        repository.callers_to_learn.return_value = {"alice": search.created_at}
+        repository.records_since.return_value = [search]
+        repository.audit_calls.return_value = [
+            Call(time=search.created_at + timedelta(seconds=5), tool=ToolRef(route="/a", tool="x"))
+        ]
+
+        result = await BrainService(repository).learn(now=NOW)
+
+        assert (result.callers, result.searches_learned, result.succeeded) == (1, 1, 1)
+        saved = repository.save_learned.await_args.args[0]
+        assert saved[0].used == [ToolRef(route="/a", tool="x")]
+
+    async def test_recalls_tools_two_similar_past_searches_led_to(self):
+        used = [ToolRef(route="/ledger", tool="lock_period")]
+        repository = AsyncMock()
+        repository.learned_records.return_value = [
+            _record(60, "s1", used=used, outcome="succeeded"),
+            _record(30, "s2", used=used, outcome="succeeded"),
+        ]
+        with patch("registry.brain.service.visible_tools", AsyncMock(side_effect=lambda t, u: t)):
+            fields = await BrainService(repository).record_and_recall(
+                {"username": "alice"}, [1.0, 0.0]
+            )
+
+        assert fields["worked_before"][0]["tools"] == [{"route": "/ledger", "tool": "lock_period"}]
+        assert fields["worked_before"][0]["succeeded"] == 2
+
+    async def test_drops_the_entry_when_no_remembered_tool_is_visible(self):
+        used = [ToolRef(route="/ledger", tool="lock_period")]
+        repository = AsyncMock()
+        repository.learned_records.return_value = [
+            _record(60, "s1", used=used, outcome="succeeded"),
+            _record(30, "s2", used=used, outcome="succeeded"),
+        ]
+        with patch("registry.brain.service.visible_tools", AsyncMock(return_value=[])):
+            fields = await BrainService(repository).record_and_recall(
+                {"username": "alice"}, [1.0, 0.0]
+            )
+
+        assert fields["worked_before"] == []
+
+
+class TestVisibleTools:
+    async def test_keeps_only_tools_on_visible_enabled_servers(self):
+        service = AsyncMock()
+        service.get_server_info.side_effect = lambda path: (
+            {"server_name": "Ledger", "tool_list": [{"name": "lock_period"}]}
+            if path == "/ledger"
+            else None
+        )
+        service.is_service_enabled.return_value = True
+        with (
+            patch.object(access, "server_service", service),
+            patch.object(access, "user_can_access_server", AsyncMock(return_value=True)),
+            patch.object(access, "hide_blocked_tools", AsyncMock(side_effect=lambda p, t: t)),
+            patch.object(access, "tool_allowed_for_user", return_value=True),
+        ):
+            kept = await access.visible_tools(
+                [
+                    ToolRef(route="/ledger", tool="lock_period"),
+                    ToolRef(route="/ledger", tool="deleted_tool"),
+                    ToolRef(route="/gone", tool="x"),
+                ],
+                {"username": "alice"},
+            )
+
+        assert kept == [ToolRef(route="/ledger", tool="lock_period")]
+
+    async def test_hides_every_tool_of_a_server_the_caller_cannot_see(self):
+        service = AsyncMock()
+        service.get_server_info.return_value = {
+            "server_name": "Ledger",
+            "tool_list": [{"name": "x"}],
+        }
+        service.is_service_enabled.return_value = True
+        with (
+            patch.object(access, "server_service", service),
+            patch.object(access, "user_can_access_server", AsyncMock(return_value=False)),
+        ):
+            kept = await access.visible_tools([ToolRef(route="/ledger", tool="x")], {})
+
+        assert kept == []
