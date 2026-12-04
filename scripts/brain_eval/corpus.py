@@ -18,6 +18,7 @@ import random
 import re
 from collections import Counter
 from collections.abc import Iterable
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -101,6 +102,10 @@ class ServerSpec(BaseModel):
     )
     group: str | None = Field(default=None, description="User group that uses this backend")
     generic_tools: bool = Field(default=True, description="Add get_item, list_items and search")
+    reply: Literal["records", "text"] = Field(
+        default="records",
+        description="What the fake server's reads return: records, or pages of text for docs",
+    )
     tools: list[ToolSpec] = Field(min_length=1)
 
     @field_validator("name")
@@ -179,6 +184,7 @@ class Server(BaseModel):
     item_noun: str
     group: str | None = None
     padding: bool = False
+    reply: Literal["records", "text"] = "records"
     tools: list[Tool]
 
 
@@ -312,6 +318,7 @@ def _build_server(
         domain=domain,
         item_noun=spec.item_noun,
         group=spec.group,
+        reply=spec.reply,
         tools=tools,
     )
 

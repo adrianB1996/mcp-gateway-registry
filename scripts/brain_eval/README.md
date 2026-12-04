@@ -9,7 +9,7 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `metrics.py` | NDCG@10, recall@10, MRR, top-1 hits, task completion and a paired bootstrap interval, shared by every eval arm |
 | `corpus.py` | Builds the frozen corpus from the domain files: generic colliding tools, tasks, lookups, collision cases and filler servers |
 | `build_corpus.py` | Writes `tests/fixtures/brain_eval/corpus.json`, `manifest.json` and one SKILL.md per skill, and checks they are up to date |
-| `fake_servers.py` | Serves every corpus server as a fake MCP server at `/<server>/mcp`, logs each call it receives, and answers with deterministic made-up data: records of the server's item type for a read, a confirmation with a reference for a write |
+| `fake_servers.py` | Serves every corpus server as a fake MCP server at `/<server>/mcp`, logs each call it receives, and answers with deterministic made-up data: records of the server's item type for a read, pages of text for a read on a documentation server (`reply: text` in its domain file), a confirmation with a reference for a write |
 | `harness.py` | Registers the corpus in a registry, runs the lookups and collision queries through search, and scores them |
 | `run_retrieval.py` | The command that runs the harness against a local registry and writes the baseline report |
 | `task_runner.py` | Runs an agent on each task, reads the calls each task added to the fake servers' log, and scores them |
@@ -171,7 +171,7 @@ uv run python scripts/brain_eval/run_tasks.py --provider anthropic --model claud
     --repeats 3 --output tasks-A-claude.json
 ```
 
-It reads the key from `ANTHROPIC_API_KEY`. Each task has a time limit (`--timeout`, 300 seconds by default) and a step limit (`--max-steps`, 25 by default). A task that hits either still scores the calls it made.
+It reads the key from `ANTHROPIC_API_KEY`. Each task has a time limit (`--timeout`, 300 seconds by default) and a step limit (`--max-steps`, 25 by default). A task that hits either still scores the calls it made. One that hits the step limit also keeps its searches, skill fetches and requested calls from before the limit; one that times out keeps only the calls.
 
 The report holds completion overall, per split, per user group, per goal, and for hidden tasks by whether tuning saw their goal. Each task keeps the tools the servers saw called, the expected tools it missed, the agent's search queries and requested calls, and any error, so two arms can be compared task by task. For the Ollama provider the report records the model's digest.
 

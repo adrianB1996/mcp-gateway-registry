@@ -49,6 +49,7 @@ from types import ModuleType
 from typing import Any
 
 import httpx
+from langgraph.errors import GraphRecursionError
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _SCRIPTS_DIR.parent
@@ -211,7 +212,8 @@ def _task_function(
     """Return the callable that runs one task in a fresh conversation.
 
     Each task starts with only the system prompt, so no task sees another's
-    history. ``token_fn`` is called before each task, and its token goes to the
+    history. The run is streamed, so a task that hits the step limit still
+    reports the searches, calls and skills from before the limit. ``token_fn`` is called before each task, and its token goes to the
     registry search client and every MCP call.
     """
 
@@ -224,10 +226,21 @@ def _task_function(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": text},
         ]
-        response = await graph.ainvoke(
-            {"messages": messages}, config={"recursion_limit": max_steps}
-        )
-        return agent_run_from_messages(response.get("messages", []))
+        state: dict[str, Any] = {}
+        try:
+            async for state in graph.astream(
+                {"messages": messages},
+                config={"recursion_limit": max_steps},
+                stream_mode="values",
+            ):
+                pass
+        except GraphRecursionError as error:
+            # Keep what the agent did before the limit, so its searches are still reported.
+            run = agent_run_from_messages(state.get("messages", []))
+            run.error = f"{type(error).__name__}: {error}"
+            logger.warning(f"Task hit the step limit after {run.steps} model turns")
+            return run
+        return agent_run_from_messages(state.get("messages", []))
 
     return _run
 

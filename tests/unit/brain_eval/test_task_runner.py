@@ -259,3 +259,57 @@ class TestAgentRunFromMessages:
 
         assert run.searches == ["close the books", "trial balance"]
         assert run.skills_read == ["month-end-close"]
+
+
+class _StreamingGraph:
+    """Stands in for a LangGraph agent: yields states, then optionally hits the step limit."""
+
+    def __init__(self, states, limit_error=None):
+        self.states = states
+        self.limit_error = limit_error
+
+    async def astream(self, inputs, config, stream_mode):
+        for state in self.states:
+            yield state
+        if self.limit_error is not None:
+            raise self.limit_error
+
+
+def _search_turn(query):
+    return SimpleNamespace(
+        type="ai",
+        content="",
+        tool_calls=[{"name": "search_registry_tools", "args": {"query": query}}],
+    )
+
+
+class TestTaskFunction:
+    @pytest.fixture
+    def eval_agent(self):
+        return SimpleNamespace(
+            agent_settings=SimpleNamespace(auth_token=None), registry_client=None
+        )
+
+    def test_reports_the_final_state_of_a_finished_run(self, eval_agent):
+        final = [_search_turn("refund"), SimpleNamespace(type="ai", content="Done.", tool_calls=[])]
+        graph = _StreamingGraph([{"messages": final[:1]}, {"messages": final}])
+        agent = run_tasks._task_function(eval_agent, graph, "prompt", lambda: "token", 25)
+
+        run = asyncio.run(agent("refund it"))
+
+        assert (run.searches, run.final_answer, run.error) == (["refund"], "Done.", None)
+
+    def test_keeps_the_searches_of_a_run_that_hits_the_step_limit(self, eval_agent):
+        from langgraph.errors import GraphRecursionError
+
+        turns = [_search_turn("refund"), _search_turn("refund again")]
+        graph = _StreamingGraph(
+            [{"messages": turns[:1]}, {"messages": turns}],
+            limit_error=GraphRecursionError("Recursion limit of 25 reached"),
+        )
+        agent = run_tasks._task_function(eval_agent, graph, "prompt", lambda: "token", 25)
+
+        run = asyncio.run(agent("refund it"))
+
+        assert run.searches == ["refund", "refund again"]
+        assert run.error.startswith("GraphRecursionError: Recursion limit")

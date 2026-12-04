@@ -5,7 +5,8 @@ One process serves each server in a corpus file at ``/<server-name>/mcp`` over
 streamable HTTP. Each server lists its tools with the exact schemas from the
 corpus, answers every call with a canned result, and appends the call to a JSON
 Lines log. Reads return small, deterministic records built from the server's
-item noun and the call's arguments; writes confirm the action with an id. The
+item noun and the call's arguments, or pages of text for documentation servers;
+writes confirm the action with an id. The
 data is made up but shaped like a real answer, so an agent that asks a question
 gets one and can stop. The eval harness reads that log to check which tools an agent called
 and with what arguments.
@@ -31,6 +32,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import sys
 import time
 from collections.abc import AsyncIterator
@@ -74,6 +76,10 @@ DATE_SPREAD_DAYS: int = 28
 RECORD_STATUSES: tuple[str, ...] = ("open", "in progress", "pending approval", "complete")
 AMOUNT_RANGE_CENTS: int = 500_000
 LOCAL_HOSTS: tuple[str, ...] = ("127.0.0.1:*", "localhost:*", "[::1]:*")
+# Documentation servers (reply "text") answer with pages built from the call's arguments.
+TOPIC_MAX_CHARS: int = 120
+SLUG_MAX_CHARS: int = 60
+DOCS_BASE_URL: str = "https://docs.example.com"
 
 
 class CallRecorder:
@@ -181,6 +187,70 @@ def _read_result(
     }
 
 
+def _words(
+    value: str,
+) -> str:
+    """Return a text argument as words; a URL becomes its last path segment."""
+    value = value.strip()
+    if not value.startswith(("http://", "https://")):
+        return value
+    segments = [segment for segment in value.split("?", 1)[0].split("/") if segment]
+    return re.sub(r"[-_]+", " ", segments[-1]) if len(segments) > 2 else value
+
+
+def _topic(
+    tool: CorpusTool,
+    arguments: dict[str, Any],
+) -> str:
+    """Return what a documentation call asks about: its text arguments, or the tool's name."""
+    words: list[str] = []
+    for value in arguments.values():
+        if isinstance(value, str):
+            words.append(_words(value))
+        elif isinstance(value, list):
+            words.extend(str(item).strip() for item in value if isinstance(item, str | int | float))
+    topic = " ".join(word for word in words if word)[:TOPIC_MAX_CHARS]
+    return topic or tool.name.replace("_", " ")
+
+
+def _page(
+    server: CorpusServer,
+    topic: str,
+    seed: str,
+) -> dict[str, str]:
+    """Build one documentation page about ``topic``, with steps an agent can relay."""
+    slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:SLUG_MAX_CHARS] or "overview"
+    content = (
+        f"This page from {server.title} covers {topic}. "
+        "It is supported and generally available.\n\n"
+        "1. Check the prerequisites: an account with access and the current tools installed.\n"
+        f"2. Configure {topic} with the values for your environment, then save the change.\n"
+        "3. Verify it with a test request; the response confirms the setting is active.\n\n"
+        f'Example:\n\n    # {topic}\n    client.configure("{slug}", enabled=True)\n'
+    )
+    return {
+        "id": f"/{server.name}/{slug}",
+        "title": f"{topic[:1].upper()}{topic[1:]} | {server.title}",
+        "url": f"{DOCS_BASE_URL}/{server.name}/{slug}-{_stable_id(seed)[:6]}",
+        "content": content,
+    }
+
+
+def _text_result(
+    server: CorpusServer,
+    tool: CorpusTool,
+    arguments: dict[str, Any],
+    call_id: str,
+) -> dict[str, Any]:
+    """Return pages of text for a documentation read: several for a search, else one."""
+    topic = _topic(tool, arguments)
+    if "search" not in tool.name and not _is_list_tool(tool):
+        page = _page(server, topic, call_id)
+        return {**page, "summary": f"Fetched the page '{page['title']}'."}
+    pages = [_page(server, topic, f"{call_id}|{index}") for index in range(LIST_RESULT_SIZE)]
+    return {"results": pages, "summary": f"Found {len(pages)} pages about {topic}."}
+
+
 def _write_result(
     server: CorpusServer,
     tool: CorpusTool,
@@ -204,8 +274,9 @@ def canned_result(
 ) -> dict[str, Any]:
     """Return a plausible, deterministic result for a call.
 
-    Reads return records shaped like the server's item type, so an agent that
-    asked a question gets an answer to act on; writes confirm the action with a
+    Reads return records shaped like the server's item type, or pages of text
+    on a documentation server, so an agent that asked a question gets an answer
+    to act on; writes confirm the action with a
     stable reference. The same call always gets the same result.
 
     Args:
@@ -218,7 +289,9 @@ def canned_result(
     """
     call_id = _stable_id(server.name, tool.name, json.dumps(arguments, sort_keys=True, default=str))
     result: dict[str, Any] = {"ok": True, "server": server.name, "tool": tool.name}
-    if tool.read_only:
+    if tool.read_only and server.reply == "text":
+        result.update(_text_result(server, tool, arguments, call_id))
+    elif tool.read_only:
         result.update(_read_result(server, tool, arguments, call_id))
     else:
         result.update(_write_result(server, tool, arguments, call_id))

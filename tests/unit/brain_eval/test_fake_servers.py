@@ -103,6 +103,28 @@ class TestCannedResult:
         assert result["input"] == {"period": "2026-10"}
         assert "record" not in result
 
+    def test_returns_a_page_of_text_about_the_url_on_a_docs_server(self, corpus):
+        learn = _server(corpus, "microsoft-learn")
+        url = "https://learn.microsoft.com/azure/azure-functions/functions-identity"
+
+        result = canned_result(learn, _tool(learn, "microsoft_docs_fetch"), {"url": url})
+
+        assert "functions identity" in result["content"]
+        assert result["title"].startswith("Functions identity")
+        assert "record" not in result
+
+    def test_returns_several_pages_for_a_docs_search(self, corpus):
+        aws = _server(corpus, "aws-knowledge")
+        tool = _tool(aws, "aws___search_documentation")
+
+        result = canned_result(aws, tool, {"search_phrase": "Bedrock regions", "limit": 5})
+
+        assert len(result["results"]) == 3
+        assert all("Bedrock regions" in page["content"] for page in result["results"])
+
+    def test_keeps_records_for_servers_without_text_replies(self, ledgerline):
+        assert ledgerline.reply == "records"
+
     def test_every_core_tool_gets_a_json_result(self, corpus):
         for server in corpus.servers:
             for tool in server.tools:
