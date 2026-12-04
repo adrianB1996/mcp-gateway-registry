@@ -56,6 +56,7 @@ The retrieval gain does not reach the agent: its own queries already found most 
 | 2026-12-03 | [corpus-v2-arm-b](runs/2026-12-03-corpus-v2-arm-b/run.md) | Retrieval and whole tasks, 284, extended corpus, gateway client | `nemotron-3.5-lightning` | Arm B: NDCG@10 +0.065 (interval +0.043 to +0.088), near-duplicate top-1 0.80 against 0.40; completion 0.662 (+0.032, interval -0.004 to +0.067). Replaced as Phase 2's baseline by docs-text-arm-b; two scan-disabled servers enabled, flagged |
 | 2026-12-04 | [corpus-v2-arm-a](runs/2026-12-04-corpus-v2-arm-a/run.md) | Retrieval and whole tasks, 284, extended corpus, gateway client | `nemotron-3.5-lightning` | Arm A: completion 0.630, clean 0.609; 30 of 32 developer-docs tasks loop (finding 36) |
 | 2026-12-04 | [docs-text-arm-b](runs/2026-12-04-docs-text-arm-b/run.md) | Whole tasks, 284, extended corpus, text replies from the docs servers, gateway client | `nemotron-3.5-lightning` | Arm B rerun: docs step-limit hits 30 to 21; completion 0.651, clean 0.630. The 56-task Phase 2 slice moved 0.589 to 0.518 on unchanged tasks (finding 37). Phase 2's baseline; two scan-disabled servers enabled, flagged |
+| 2026-12-04 | [graph-link-replay](runs/2026-12-04-graph-link-replay/run.md) | Replay of docs-text-arm-b's 529 queries, views widened by graph links | `nemotron-3.5-lightning` for entities | Hidden tasks rescued of 39: parameters 14, words 10, model entities 5, declared skill tools 17, memory 5 (5 of 14 on the Phase 2 slice, at a tenth of the added tools). Finding 38 |
 
 ## Checking a change
 

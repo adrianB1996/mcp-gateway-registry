@@ -15,6 +15,8 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `task_runner.py` | Runs an agent on each task, reads the calls each task added to the fake servers' log, and scores them |
 | `run_tasks.py` | The command that runs the eval agent from `agents/agent.py` on every task and writes the whole-task report |
 | `compare_runs.py` | Compares two reports task by task or lookup by lookup, with a paired 95% interval, overall and per slice |
+| `replay_views.py` | Replays a task report's search queries against the registry, records what the gateway's `search_registry` showed for each, and scores how often graph links would add the missing tools; also extracts entities per tool with a local model |
+| `graph_links.py` | The links that replay tests, built from metadata (server, parameters, words, extracted entities, declared skill tools) or from use, and how they widen a search view, with no I/O |
 | `run_baseline.py` | Runs the whole eval in one command: checks the stack, starts the fake servers, runs retrieval, loads the eval model (with retries, since a load sometimes fails) and runs the whole tasks, and files a run folder under `evaluations/` with an auto-written `run.md` |
 
 Results are filed in [evaluations/knowledge-graph-search/](../../evaluations/knowledge-graph-search/README.md), one folder per run, with the current baselines in its index. A change that can move the numbers ships with a filed run and its paired comparison.
