@@ -14,7 +14,7 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `run_retrieval.py` | The command that runs the harness against a local registry and writes the baseline report |
 | `task_runner.py` | Runs an agent on each task, reads the calls each task added to the fake servers' log, and scores them |
 | `run_tasks.py` | The command that runs the eval agent from `agents/agent.py` on every task and writes the whole-task report |
-| `compare_runs.py` | Compares two reports task by task or lookup by lookup, with a paired 95% interval, overall and per slice |
+| `compare_runs.py` | Compares two reports task by task or lookup by lookup, with a paired 95% interval, overall and per slice, including the hidden tasks whose goal was seen in tuning. `--also-a` and `--also-b` add more task runs of either arm, and each task is then scored by its mean over its arm's runs |
 | `replay_views.py` | Replays a task report's search queries against the registry, records what the gateway's `search_registry` showed for each, and scores how often graph links would add the missing tools; also extracts entities per tool with a local model |
 | `attribution.py` | Rules that give each audited tool call to a search (the design's most-recent-search rule, a chain rule, a time window), how to label a sequential run's audit timeline with its tasks, and how to score a rule, with no I/O |
 | `attribution_check.py` | Reads a run's audit timeline from MongoDB or DocumentDB and scores every attribution rule, with and without a pause between tasks |

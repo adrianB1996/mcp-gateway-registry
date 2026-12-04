@@ -141,3 +141,38 @@ def test_reports_in_a_run_folder_are_named_by_the_folder(name):
 
     assert run_label(Path("runs") / "2026-11-29-arm-a" / name) == "2026-11-29-arm-a"
     assert run_label(Path("candidate.json")) == "candidate"
+
+
+class TestSeveralRuns:
+    def test_merged_runs_score_each_task_by_its_mean(self):
+        from brain_eval.compare_runs import merge_task_reports
+
+        first = _tasks_report([_task("t1", 1.0), _task("t2", 0.0)])
+        second = _tasks_report([_task("t1", 0.0), _task("t2", 0.0)])
+        baseline = _tasks_report([_task("t1", 0.0), _task("t2", 0.0)])
+
+        result = compare(baseline, merge_task_reports([first, second]))
+
+        assert result.overall.mean_b == 0.25
+        assert result.overall.wins_b == 1
+
+    def test_refuses_to_merge_retrieval_reports(self):
+        from brain_eval.compare_runs import merge_task_reports
+
+        with pytest.raises(CompareError, match="whole-task"):
+            merge_task_reports([_retrieval_report([("q1", "skill", 1.0)])])
+
+    def test_slices_hidden_tasks_by_whether_their_goal_was_seen(self):
+        seen = {**_task("t1", 1.0, tools=2), "goal_seen_in_tuning": True}
+        unseen = {**_task("t2", 0.0), "goal_seen_in_tuning": False}
+        report = _tasks_report([seen, unseen])
+
+        result = compare(report, report)
+
+        assert [item.name for item in result.slices["goal"]] == [
+            "hidden, seen goal",
+            "hidden, unseen goal",
+        ]
+        assert [item.name for item in result.slices["seen goal"]] == [
+            "hidden, seen goal, multi-step"
+        ]

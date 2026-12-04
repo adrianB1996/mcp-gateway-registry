@@ -99,6 +99,43 @@ def report_kind(
     raise CompareError("Not a run_tasks.py or run_retrieval.py report")
 
 
+def _goal_labels(
+    task: dict[str, Any],
+) -> dict[str, str]:
+    """Label a task by whether its goal was seen in tuning, the slices Phase 2 is judged on."""
+    if task["split"] != "hidden" or "goal_seen_in_tuning" not in task:
+        return {}
+    seen = "hidden, seen goal" if task["goal_seen_in_tuning"] else "hidden, unseen goal"
+    labels = {"goal": seen}
+    if task["goal_seen_in_tuning"]:
+        steps = "multi-step" if len(task["expected_tools"]) > 1 else "one step"
+        labels["seen goal"] = f"hidden, seen goal, {steps}"
+    return labels
+
+
+def merge_task_reports(
+    reports: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Combine several task runs of one arm into one report whose tasks repeat.
+
+    Each task's score is then its mean over the runs, so a comparison pairs each
+    task's average across runs, which shrinks the run-to-run noise of a single
+    pair (finding 37). Settings come from the first report.
+
+    Raises:
+        CompareError: The list is empty, or a report is not a task report.
+    """
+    if not reports:
+        raise CompareError("No reports to merge")
+    for report in reports:
+        if report_kind(report) != "tasks":
+            raise CompareError("Only whole-task reports can be merged; retrieval is deterministic")
+    merged = dict(reports[0])
+    merged["tasks"] = [task for report in reports for task in report["tasks"]]
+    merged["merged_runs"] = len(reports)
+    return merged
+
+
 def _task_scores(
     report: dict[str, Any],
     metric: str,
@@ -111,6 +148,7 @@ def _task_scores(
         labels[task["task_id"]] = {
             "expected tools": str(len(task["expected_tools"])),
             "split": task["split"],
+            **_goal_labels(task),
         }
     return {
         task_id: (statistics.fmean(values), labels[task_id]) for task_id, values in runs.items()
@@ -240,13 +278,13 @@ def format_comparison(
         lines.append(
             f"Unpaired items left out: {result.only_in_a} only in A, {result.only_in_b} only in B"
         )
-    header = f"{'slice':<22}{'n':>5}{'A':>8}{'B':>8}{'B - A':>9}  {'95% interval':<18}{'B wins':>7}{'A wins':>7}"
+    header = f"{'slice':<34}{'n':>5}{'A':>8}{'B':>8}{'B - A':>9}  {'95% interval':<18}{'B wins':>7}{'A wins':>7}"
     lines += ["", header]
 
     def row(item: SliceComparison, indent: str = "") -> str:
         interval = f"[{item.ci_low:+.3f}, {item.ci_high:+.3f}]"
         return (
-            f"{indent + item.name:<22}{item.n:>5}{item.mean_a:>8.3f}{item.mean_b:>8.3f}"
+            f"{indent + item.name:<34}{item.n:>5}{item.mean_a:>8.3f}{item.mean_b:>8.3f}"
             f"{item.difference:>+9.3f}  {interval:<18}{item.wins_b:>7}{item.wins_a:>7}"
         )
 
@@ -278,6 +316,26 @@ def _with_clean_completion(
     return add_clean_completion(a, corpus), add_clean_completion(b, corpus)
 
 
+def _load_runs(
+    paths: list[Path],
+) -> dict[str, Any]:
+    """Read one report, or merge several task runs of the same arm."""
+    reports = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+    if len(reports) == 1:
+        return reports[0]
+    for path, report in zip(paths[1:], reports[1:], strict=True):
+        for warning in _warnings("tasks", reports[0], report):
+            logger.warning(f"{run_label(path)} against {run_label(paths[0])}: {warning}")
+    return merge_task_reports(reports)
+
+
+def _runs_label(
+    paths: list[Path],
+) -> str:
+    first = run_label(paths[0])
+    return first if len(paths) == 1 else f"{first} and {len(paths) - 1} more"
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Compare two eval reports item by item, with a paired 95% interval.",
@@ -285,10 +343,27 @@ def _parse_args() -> argparse.Namespace:
         epilog="""Examples:
   uv run python scripts/brain_eval/compare_runs.py baseline.json candidate.json
   uv run python scripts/brain_eval/compare_runs.py base.json new.json --metric hit_at_1 --json
+  # Three runs per arm: each task's mean over its arm's runs is paired
+  uv run python scripts/brain_eval/compare_runs.py b1.json c1.json --also-a b2.json \
+      --also-a b3.json --also-b c2.json --also-b c3.json
 """,
     )
     parser.add_argument("baseline", type=Path, help="Report for run A, the baseline")
     parser.add_argument("candidate", type=Path, help="Report for run B, compared against A")
+    parser.add_argument(
+        "--also-a",
+        type=Path,
+        action="append",
+        default=[],
+        help="Another task run of arm A; each task's score becomes its mean over A's runs",
+    )
+    parser.add_argument(
+        "--also-b",
+        type=Path,
+        action="append",
+        default=[],
+        help="Another task run of arm B; each task's score becomes its mean over B's runs",
+    )
     parser.add_argument(
         "--metric",
         default=None,
@@ -309,11 +384,17 @@ def main() -> int:
     """Load both reports, compare them, print the result; return the exit code."""
     args = _parse_args()
     try:
-        a = json.loads(args.baseline.read_text(encoding="utf-8"))
-        b = json.loads(args.candidate.read_text(encoding="utf-8"))
+        a = _load_runs([args.baseline, *args.also_a])
+        b = _load_runs([args.candidate, *args.also_b])
         if args.metric == "clean_completed":
             a, b = _with_clean_completion(a, b, args.corpus)
-        result = compare(a, b, args.metric, run_label(args.baseline), run_label(args.candidate))
+        result = compare(
+            a,
+            b,
+            args.metric,
+            _runs_label([args.baseline, *args.also_a]),
+            _runs_label([args.candidate, *args.also_b]),
+        )
     except (OSError, json.JSONDecodeError, CompareError) as error:
         logger.error(str(error))
         return 1
