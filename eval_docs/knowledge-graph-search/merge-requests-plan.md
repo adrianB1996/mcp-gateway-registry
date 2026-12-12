@@ -304,8 +304,8 @@ Commit `698eabf1` leaves temperature unset for Claude Opus 4.7 and later in `age
 
 - **Numbers:** findings 65 to 67 in [findings-log.md](findings-log.md).
 - **Session history:** `.scratchpad/plan-use-case-graph-2026-12-06.md` in this worktree.
-- **Analysis scripts:** the selection scoring, history rescoring, pooling and fairness audit behind findings 66 and 67 were scratch scripts. Copies are in `.scratchpad/eval-analysis/` in this worktree, together with:
-  - the two padded corpora (look-alike enterprise and long-flow, at 5,000 tools);
+- **Analysis scripts:** the selection scoring, history rescoring, pooling and fairness audit behind findings 66 and 67 began as scratch scripts. They are in [evaluations/knowledge-graph-search/analysis/](../../evaluations/knowledge-graph-search/analysis/README.md), together with:
+  - the long-flow corpus padded to 5,000 tools (the padded enterprise corpus rebuilds exactly with `build_corpus.py`);
   - the gateway image recipe for upstream's original `search_registry` tool.
 
   They move into `compare_runs.py` with merge request 4.

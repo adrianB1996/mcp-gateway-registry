@@ -103,13 +103,14 @@ Take in part, leaving out shared use cases and skill links:
 - **Shared use cases (Phase 3):** `registry/brain/shared.py`, `POST /share`, the `BRAIN_SHARED_*` settings, `test_shared.py` and `shared_replay.py`, plus `shared_phases.py` and `poison.py` once they are cut.
 - **Skill links:** `registry/brain/skills.py`, `registry/api/skill_routes.py`, the skill steps in `get_skill_content`, the `BRAIN_SKILL_LINKS_*` settings, `test_skills.py`, `tests/unit/servers/mcpgw/test_get_skill_content.py` and `skill_link_replay.py`.
 - **The combined graph replay:** `combined_graph.py`.
+- **The analysis folder:** `evaluations/knowledge-graph-search/analysis/`, the scripts, outputs and long-flow corpus behind findings 65 to 67. Its statistics move into `compare_runs.py` with the eval pull request.
 - **The raw run data** and the internal merge request drafts.
 
 The never-committed list in the merge plan applies to every branch.
 
 ## How to build them
 
-0. **Save the current state** (needs your go-ahead): commit the worktree on `feat/brain-phase2-personal-memory`, staging files by name, and push that branch to the fork. Nothing then lives only on this disk, and the run pages have a stable link for their raw data.
+0. **Save the current state** (done on 2026-12-12, and pushed to the fork): commit the worktree on `feat/brain-phase2-personal-memory`, staging files by name, and push that branch to the fork. Nothing then lives only on this disk, and the run pages have a stable link for their raw data.
 1. **For each pull request**, branch from upstream `main` and copy in the whole files:
    ```bash
    git fetch origin
@@ -133,7 +134,7 @@ Every whole-task run so far, priced at Anthropic's list prices on 2026-12-12. Re
 
 In a range, the low end has thinking off, which Claude Sonnet 5.5 and Claude Haiku 5.5 allow, and the high end has it on. Claude Opus 5.5 and Claude Fable 5.2 always think. The 18 runs at 5,000 tools on 2026-12-11 would together cost about $150 on Claude Opus 5.5 with caching.
 
-How the figures were worked out (`.scratchpad/eval-analysis/scripts/token_cost.py`):
+How the figures were worked out (`evaluations/knowledge-graph-search/analysis/scripts/token_cost.py`):
 - **What ran:** 10,238 agent task runs with 61,211 model calls. The 6,318 runs on `gemma4:12b` recorded their input: 461 M tokens, about 10,800 a call. The 3,476 runs on models that did not report tokens are estimated from the per-call average on the same corpus.
 - **Tokenizer:** the counts are Gemma's. They are scaled up by 30% for Claude's tokenizer, which is a guess: Anthropic says its newer tokenizer gives about 30% more tokens than its older one, and nothing compares it with Gemma's.
 - **Output:** the visible output, the tool calls and answers, is about 4 M tokens. Thinking is assumed at 300 tokens a call, also a guess.
