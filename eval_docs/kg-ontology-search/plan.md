@@ -1,0 +1,257 @@
+# Ontology search: plan
+
+*Started 2026-12-12, rewritten the same day after the data research. Branch `feat/kg-ontology-search`, cut from `feat/brain-phase2-personal-memory` at `85717f06`, in the worktree `.claude/worktrees/kg-search`.*
+
+## The idea
+
+Build a knowledge graph from everything the registry holds (servers, tools, skills), with an ontology a local LLM extracts from their registry text. Agents get two entry points instead of `search_registry`:
+
+- `search_graph`: find the tools and skills for a use case by walking the graph.
+- `provide_feedback`: tell the graph whether a search solved the user's problem.
+
+The graph improves from that feedback, and is compared against tool-level search, with and without memory.
+
+## What the experiment has to answer
+
+1. **Does the graph pick the right copy of a system?** Finding 65: at 5,000 tools, agents call the wrong copy (a regional instance, a sandbox, a legacy archive) and nothing we tried fixed it. A graph can say outright that a server is one instance of a system, with a scope.
+2. **Does it find tools and skills better on real data?** Our corpora are built for the eval. Real MCP servers and real-looking skills are messier.
+3. **Does feedback make it better over time,** and more than the memory we already have?
+
+No public dataset answers all three, so each question gets the data that fits it.
+
+| Question | Data | How it is tested |
+|---|---|---|
+| 1. Right copy | Our enterprise and long-flow corpora at 5,000 look-alike tools | Search-quality gate, then agent runs |
+| 2. Real data | MCP-Atlas servers and tasks, real padding from verified-mcp-tools, skills we write from past use | Retrieval only, no agent |
+| 3. Feedback | Both: learning-curve rounds in the agent runs, and replayed past use on MCP-Atlas | Round 3 on hidden tasks; test half after replay |
+
+Question 1 stays on our corpora because real registries do not have it in this form: their duplicates are different vendors' servers for the same service, not one organisation's instances with scopes.
+
+## Where things live
+
+Plans live in the repository on the branch they belong to, and each branch has its own worktree, so switching branches never hides a plan.
+
+| What | Branch | Worktree | File |
+|---|---|---|---|
+| This plan and its findings | `feat/kg-ontology-search` | `.claude/worktrees/kg-search` | `eval_docs/kg-ontology-search/` |
+| The three pull requests | `feat/brain-phase2-personal-memory` (pushed to the fork) | `.claude/worktrees/brain-eval` | `eval_docs/knowledge-graph-search/branch-split-plan.md` |
+| Merge plan, findings 1 to 67 | same | same | `eval_docs/knowledge-graph-search/merge-requests-plan.md`, `findings-log.md` |
+| The pull request branches, when built | one each, from the original repository's `main` | one worktree each | their plans stay in the eval worktree |
+
+The eval worktree stays on its branch for good: it is the record the run pages link to. This branch's copy of `eval_docs/knowledge-graph-search/` is as of `85717f06`; the eval worktree's copy is the one to update.
+
+## The real-data set (question 2)
+
+### Sources
+
+- **Tasks and their servers:** `ScaleAI/MCP-Atlas` on Hugging Face (CC BY 4.0, 15.6 MB Parquet). 500 tasks over 36 real servers; each needs 3 to 6 tool calls across servers, the prompt never names a tool, and the gold calls are in `TRAJECTORY`. The tool descriptions and schemas are not in the Parquet: they come from the server template in its GitHub repository (MIT). The card says 220 tools and the repository 307; count them ourselves.
+- **Padding and real look-alikes:** `AgenticResourceDiscovery/verified-mcp-tools` (CC BY 4.0, 45.9 MB JSONL). 31,411 tools with descriptions and JSON schemas from 2,223 live servers, read around August 2026, duplicates kept.
+- **Skill style and capability list:** Anthropic's `knowledge-work-plugins` (Apache 2.0): 254 real enterprise skills shipped with the MCP servers they use. Not loaded; used as the model for how our skills are written and for the list of capabilities (CRM, project tracker, data warehouse, HRIS and so on).
+
+### The registry
+
+At 5,000 tools, to match the other runs, with a fixed seed:
+
+1. Every MCP-Atlas server and tool.
+2. Every verified-mcp-tools server offering the same service as an MCP-Atlas server (another GitHub, Slack or maps server), found by name and checked by hand. These are the real look-alikes.
+3. Random verified-mcp-tools servers up to 5,000 tools.
+
+Later, all 31,411 tools. Everything is served by the existing fake servers, so nothing calls a real service. The registry file is frozen and its SHA-256 recorded.
+
+### History and test
+
+The 500 tasks are split at random, with a fixed seed, into two halves:
+
+- **History (250):** what users did before. It may be read to write skills and replayed as feedback.
+- **Test (250):** never read by anyone or anything before scoring: not while writing skills, not by the graph builder, not by the feedback replay.
+
+### Skills, written from past use
+
+People write skills for jobs they do often, so skills, tools and tasks should be correlated. We write them:
+
+1. **From history:** group the history tasks by the job they do (their prompts and the tool chains they used) and write one skill per job that recurs.
+2. **From the tools alone:** a smaller set for jobs no history task shows, written from the server and tool definitions, as a plugin author would.
+3. **In the real style:** like the knowledge-work plugins, most skills name a capability (`~~crm`), some name a server, few name exact tools. Include near-copies of some skills, and a few that need a capability the registry lacks.
+4. **By Claude, not the local model** that builds the graph, so the builder is not reading its own phrasing back. The prompt used is saved beside the skills, and the skill set is frozen and hashed.
+
+A test task that does a job seen in history then has a matching skill, without the skill having been written from its wording. A test task with a new job has none, as in real use.
+
+**Gold skills,** fixed before any search runs: a skill is relevant to a test task when its tool steps cover at least half of the task's gold tools and at least two of them. A script applies the rule; a sample of 30 tasks is checked by hand. Report how many test tasks have a matching skill.
+
+### Queries
+
+A test task needs several tools, so one search with the whole prompt is not how an agent works. Each test prompt is split once into sub-queries by the local model, the split is cached and frozen, and every setup gets the same queries. Results are reported for the whole prompt and for the sub-queries.
+
+## Design
+
+### Platform
+
+Neo4j Community Edition 5.26 in Docker, behind a compose profile, for the experiment. Cypher makes paths such as action, system, instance, tool easy to write; its vector index lets a search start from the nearest concepts; its browser shows what the model built. The graph sits behind a small store interface, so a MongoDB version or Relate by Neo4j (embedded, Apache 2.0) can replace it if the experiment wins and upstream will not take a new server. Community Edition is GPLv3, which needs a decision before anything goes upstream.
+
+The extraction is our own, with a fixed ontology, not a text-to-graph builder: our input is already structured, and a fixed ontology gives graphs that are comparable between builds, cacheable and checkable against a schema.
+
+### Input
+
+A snapshot of the registry taken through its API: every server with its description and tags, every tool with its description and input schema, every skill with its description, body and tools. The snapshot is a JSON file with a SHA-256, recorded in each run page.
+
+**Leakage rule:** the builder reads only the snapshot. It never reads task files, goals, phrasings, lookups or MCP-Atlas test tasks. Skills written from MCP-Atlas history are part of the snapshot on purpose: they stand for skills users wrote from past work.
+
+### Ontology
+
+Nodes:
+
+- `Domain`: finance, HR, IT and so on.
+- `Capability`: a kind of system, such as CRM, project tracker or data warehouse.
+- `System`: a product, such as a general ledger or GitHub. It `PROVIDES` capabilities.
+- `Server`: a registered MCP server, `INSTANCE_OF` a `System`, with a `scope` (main, a region, a business unit, sandbox, legacy archive) and whether it is the main instance.
+- `Tool`: `ON` a `Server`, with its effect (reads or writes) and its own vector.
+- `Action`: what a tool does, as a verb and object ("refund payment"), with a vector. A tool `PERFORMS` actions. These are SING's "intentions": 3 or 4 per tool.
+- `Entity`: the business object an action works on ("invoice", "ticket"), with a vector. An action `ACTS_ON` an entity.
+- `Skill`: with its description and its own vector. It `NEEDS` capabilities, `USES` the tools it names (each edge carrying its step number) and `PERFORMS` the actions its body describes, so a skill and a tool that do the same job meet at the same `Action`.
+
+Skill to skill, after Graph of Skills:
+
+- `REQUIRES`: one skill needs what another produces.
+- `ALTERNATIVE_TO`: near-copies that do the same job.
+
+A tool or capability a skill names but the registry lacks stays as a dangling reference with a count, never a guessed link.
+
+Learned from feedback:
+
+- `UseCase`: a use-case sentence's vector, clustered. `SOLVED_BY` a tool or a skill, with success and failure counts.
+- `NEXT`: tool to tool within a use case, with counts, for multi-step jobs.
+
+### Building it
+
+1. Take the snapshot.
+2. **Per server,** one call to the local model through Ollama with all its tools: actions (written SING's way, from a few example requests per tool first), entities, effect, system, capabilities and scope. The reply is constrained to a JSON schema, checked against it and retried when it fails. Temperature 0. Cached by the SHA-256 of the server's text.
+3. **Per skill,** after the servers: its actions, capabilities, inputs and outputs, and the tools it names, matched to tools in the graph by name and then by vector. Cached the same way. `REQUIRES` and `ALTERNATIVE_TO` come from a second pass over skill pairs that are close in vector space.
+4. Merge synonyms: embed the action, entity and capability labels, merge pairs above a threshold, and ask the model about borderline pairs.
+5. Group servers into systems and instances by name and description.
+6. Load into Neo4j with `MERGE`, with vector indexes on actions, entities, tools, skills and use cases.
+7. Record the graph's hash, the model, the prompt version and node and edge counts.
+
+Before any search, review 50 tools and 20 skills by hand against what the model extracted.
+
+### `search_graph`
+
+Parameters: `query`, `use_case`, `max_results`, and optionally `previous_search_id` with `previous_solved`, the feedback shortcut.
+
+1. Embed the query and the use case; find the nearest actions, entities, tools, skills and learned use cases.
+2. Walk to tools: action to tools, entity to actions to tools, use case to what solved it, skill to the tools of the systems that provide what it needs.
+3. Score each tool and skill on description match, action match and graph evidence (trying Personalized PageRank, as SING does), plus learned counts. Prefer a system's main instance unless the query names a scope.
+4. Return tools grouped by system, each with its instance's scope and the other instances that exist. A matching skill comes back as a bundle: the skill, the skills it `REQUIRES`, and its steps resolved to tools on the main instance. Of `ALTERNATIVE_TO` skills only the best is shown, with a count of the others. Plus a `search_id`.
+
+### Feedback
+
+- **Implicit, the main signal.** The memory code already links each search to the tool calls that follow it through the gateway. The graph reuses that to update `SOLVED_BY` and `NEXT` counts.
+- **Explicit.** `provide_feedback(search_id, solved, note)`, or the same through `previous_search_id` and `previous_solved` on the next search.
+- **Replay.** For MCP-Atlas, each history task is run through the same code path as a search followed by its gold tool calls, so both learning setups receive the same past use without an agent. This is perfect feedback: a real agent picks wrong tools, gives up, or never searches the way the gold path implies. So the replay shows the most feedback could do, and only the agent runs show what it does with real, noisy feedback.
+- **Rules.** Feedback changes only counts and learned use cases, never the extracted ontology. It is kept per user, keyed on the account's immutable id. Learning shared between users waits until this works for one user.
+
+### Changes to the code
+
+- `docker-compose`: a `neo4j` service behind the `graph` profile, password from `.env` (done, uncommitted).
+- Settings: `GRAPH_SEARCH_ENABLED`, `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`.
+- `registry/graph/`: the store interface, the Neo4j store, search and feedback; routes `POST /api/graph/search` and `POST /api/graph/feedback`.
+- `scripts/graph/`: the snapshot, the builder and its cache, the MCP-Atlas loader, the split, the replay.
+- Gateway: tools `search_graph` and `provide_feedback`, and a setting for which search tool the gateway shows, so an agent always sees exactly one.
+- Eval harness: a setup that uses `search_graph`.
+
+## Eval plan
+
+Four setups, all on the same code base:
+
+1. Tool-level search.
+2. Tool-level search with memory.
+3. Graph search without feedback.
+4. Graph search with feedback.
+
+**Gate, no agent.** A script sends fixed queries straight to each search and compares what comes back with the known right answers; no model picks tools or calls them. It is fast (minutes, not a day of GPU), repeatable to the byte, and isolates search from the agent's mistakes, but it cannot say whether agents finish tasks. Graph search must at least match tool-level search on both before any agent runs:
+
+- Our corpora at 5,000 look-alike tools: top-1, NDCG@10, and how often a look-alike copy ranks above the right tool in the top 3. Skill lookups in the same corpora.
+- MCP-Atlas test half: tool and server Recall@5 and MRR (comparable with SING), full recall of each task's gold tools at 10, skill Recall@5 on tasks with a matching skill, and how often a skill is returned for a task that has none. Scored strictly on the gold tools, and leniently with a look-alike server's equivalent tool counted, both reported; the strict score decides.
+
+**Feedback without an agent.** On the MCP-Atlas test half, setups 2 and 4 after the history replay against setups 1 and 3: does past use help on new tasks?
+
+**Agent runs.** Our enterprise tasks at 5,000 look-alike tools (44) and long-flow tasks at 5,000 tools (72), with learning-curve rounds and the hidden split for the two learning setups. Three runs per setup, setups interleaved, `gemma4:12b`, batch 512, at most 60 steps. MCP-Atlas agent runs need API keys for 16 of its servers; its 20 keyless servers could be added later through its Docker sandbox.
+
+**Measures.** Completion, calls to the wrong instance, steps, tokens, searches per task, and for the learning setups the round-3 result on hidden tasks.
+
+**Primary comparisons, fixed now:**
+
+1. Graph search against tool-level search: wrong-instance calls and completion at 5,000 tools (question 1).
+2. Graph search against tool-level search: full recall at 10 on the MCP-Atlas test half, strict (question 2).
+3. Graph search with feedback against tool-level search with memory: round-3 completion on hidden tasks (question 3).
+
+**Statistics.** `compare_runs` with the paired bootstrap and the sign-flip test, Holm correction across the three comparisons, the number of tasks that differ, and the false-alarm check on replicate runs. A difference counts only when the bootstrap and the sign-flip test agree after Holm.
+
+## Steps
+
+0. Branch, worktree and plan. Done 2026-12-12.
+1. Neo4j service, store interface, loader and snapshot.
+2. Ontology builder and cache; the hand review; build our 5,000-tool corpus and record its hash.
+3. `search_graph` and the gate on our corpora. On the current code, since nothing upstream changed in search. If the gate fails here, stop and look before building more.
+4. Real data: download MCP-Atlas and verified-mcp-tools, build the 5,000-tool registry, split history and test, write the skills, fix the gold skills, split the test queries. Freeze and hash all of it.
+5. Build the real-data graph; the gate on the MCP-Atlas test half.
+6. Feedback, implicit and explicit, and the history replay.
+7. Merge the original repository's `main` (73 commits; nine files changed on both sides), rebuild the stack, run the tests and one short eval run, so every agent run shares one base.
+8. Agent runs, each result written up in `findings-log.md` here as it comes in.
+9. Decide, including what the three pull requests should hold, and if the graph wins, how it could go upstream.
+
+## The pull requests wait for this
+
+Decided 2026-12-12: the pull requests in `branch-split-plan.md` are not built until this experiment has a result, because it may change what is worth merging. If graph search with feedback beats tool-level search with memory, it could replace the memory pull request; if graph search beats tool-level search outright, the case for the tool-level search pull request changes. Tool-level search stays the baseline either way, and the graph keeps a vector per tool, so that work carries over.
+
+## Risks
+
+- A small local model may extract a poor ontology. The hand review and the gate catch that before agent runs.
+- Our corpora state scope in plain words, which a model picks up easily; a win on question 1 is an upper bound.
+- Real look-alikes may be just as good as the gold tool, so the strict MCP-Atlas score undercounts; that is why the lenient score is reported beside it.
+- We write the skills, and we run the experiment. The test half stays unread, gold skills come from a fixed rule, and the authoring prompt is saved, so the bias can be checked.
+- MCP-Atlas tasks are single prompts and are not run end to end here, so question 2 says how well search finds things, not whether agents finish.
+- Agents may rarely call `provide_feedback`; implicit feedback comes first.
+- Feedback can be gamed. Counts only, kept per user, no shared learning in this experiment.
+- GPU time: the builds take hours on the RTX 4070 and the agent runs a day or more. Runs wait while the GPU is in use for anything else.
+
+## Never committed
+
+`.env`, the Neo4j password, Neo4j's data volume, `.oauth-tokens/`, `extra_env/`, uv.lock churn, `vectors.json`, and the downloaded datasets (fetched by script and checked by hash instead).
+
+## Background (research, 2026-12-12)
+
+### Graph stores and builders looked at
+
+- **Neo4j LLM Graph Builder:** turns documents into a graph with labels the model invents. Ollama support marked as in development; users report schema extraction failing with Ollama models. Not used.
+- **`neo4j-graphrag` (`SimpleKGPipeline`):** a fixed schema of node types, relationship types and patterns, with pruning. Its schema format is a model for ours.
+- **Relate by Neo4j:** new embedded graph database, Cypher, vector indexes, Apache 2.0, a Neo4j Labs project. Upstream candidate; too new for the experiment.
+- **Graphiti:** temporal graph for agent memory, an LLM call on every write, pre-1.0. Its idea of invalidating old edges instead of overwriting them is worth borrowing.
+- **LightRAG, Microsoft GraphRAG, Cognee:** retrieval over documents or agent memory, not tool selection.
+- **FalkorDB GraphRAG-SDK:** drafts ontologies, but its docs say Ollama models are for answering only.
+- **MongoDB's LangChain graph store:** `$graphLookup` over documents; keeps the registry on one database.
+- **Kuzu:** archived in October 2025.
+- **Neo4j Context Engine:** paid enterprise product, private preview. Not needed.
+
+### SING (arXiv 2606.16591)
+
+A graph of servers, tools and intentions over 779 real MCP servers and 7,471 tools from a Glama snapshot. An LLM writes example requests per tool, then 3 or 4 verb and object intentions, merged across servers; generated multi-step chains link tools that are used together. At query time the agent splits the task and calls Discover per subtask; tools are scored on description, intention and Personalized PageRank, all weights 1. On the full corpus, server Recall@5 over MCP-Zero rose from 0.79 to 0.90 (MCP-Bench), 0.43 to 0.54 (MCP-Universe) and 0.20 to 0.32 (MCP-Atlas); MCP-Universe success rose from 35.0 to 45.1. It does not learn from feedback, does not test look-alike copies, and released no code or data.
+
+### Skill research
+
+- **Graph of Skills (arXiv 2604.05333):** skill graph with dependency, workflow, semantic and alternative edges; reverse-aware Personalized PageRank pulls in prerequisites. On 1,000 skills, reward 34.4 against 27.4 for loading every skill and 21.5 for vector search, with fewer than half the input tokens. Libraries of 200 to 2,000 skills on Hugging Face, licence unchecked.
+- **SkillSeek (arXiv 2609.38822):** at 34,000 skills, look-alike skills outrank the right one; BM25 Recall@5 falls from 0.55 to 0.39 as the pool grows.
+- **SkillsBench:** 192 skills and 89 tasks with labelled skills (Apache 2.0). Its skills work on files and name no MCP tools, so it does not test what the graph adds; kept as an option for a skills-only check.
+- No public dataset links skills to MCP tools.
+
+### Plugin survey
+
+| Repository | Plugins | With skills | With MCP servers | Both | Skills in those |
+|---|---|---|---|---|---|
+| `anthropics/knowledge-work-plugins` | 22 | 22 | 21 | 21 | 254 |
+| `anthropics/claude-plugins-official` | 57 | 21 | 15 | 5 | 25 |
+
+Of the 256 knowledge-work SKILL.md files, 3 name exact MCP tool ids, 55 name a capability placeholder such as `~~project tracker` or `~~crm` (the plugin's `CONNECTORS.md` says any server in that category works), about 198 mention a known server by name (rough word match) and 27 mention none. Real skills are written against a kind of system, which is why the ontology has `Capability`. Community marketplaces (about 834 plugins in 43 marketplaces, per `chat2anyllm/awesome-claude-plugins`) were not surveyed.
+
+### Other MCP datasets
+
+MCP-Zero (308 servers, 2,797 tools, April 2025, no JSON schemas); MCPToolBench++ (1,509 tasks, 87 tools, records similar tools across servers, licence unstated); MCP-Bench (28 servers, synthesized tasks, needs API keys); MCP-Universe (206 tasks); LiveMCPBench (70 servers, 527 tools).

@@ -1369,6 +1369,36 @@ services:
       retries: 5
       start_period: 180s
 
+  # Graph store for the ontology search experiment (eval_docs/kg-ontology-search/plan.md).
+  # Off unless its profile is on: docker compose --profile graph up -d neo4j
+  neo4j:
+    # 5.26 is the 5.x long-term support release, with vector indexes.
+    image: neo4j:5.26-community
+    container_name: mcp-neo4j
+    profiles: ["graph"]
+    environment:
+      # Left as :- (not :?) so `docker compose up` without the graph profile is
+      # unaffected. Neo4j refuses to start with an empty or short password, so an
+      # unset NEO4J_PASSWORD fails closed.
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-}
+      - NEO4J_server_memory_heap_max__size=1G
+      - NEO4J_server_memory_pagecache_size=512M
+    ports:
+      # Loopback-only: 7474 is the browser, 7687 is Bolt.
+      - "${HOST_BIND_IP:-127.0.0.1}:7474:7474"
+      - "${HOST_BIND_IP:-127.0.0.1}:7687:7687"
+    volumes:
+      - neo4j-data:/data
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
 volumes:
   ssl_data:
   keycloak_db_data:
@@ -1379,6 +1409,7 @@ volumes:
   mongodb-config:
   mongodb-keyfile:
   pingfederate-data:
+  neo4j-data:
   # Application logs and scans (managed by containers, proper permissions)
   registry-logs:
   registry-scans:
