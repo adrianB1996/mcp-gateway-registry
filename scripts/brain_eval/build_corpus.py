@@ -7,12 +7,25 @@ domain directory, plus one ``skills/<name>/SKILL.md`` per skill. With ``--scale`
 1,000 and 10,000 tools) and records each file's SHA-256 in ``manifest.json``, so
 anyone can check that their padded corpus matches the one the baseline used.
 
+It also writes ``corpus-flows.json`` from ``tests/fixtures/brain_eval/flows/*.yaml``:
+every core server and skill plus the flow files' own servers, with only the
+long cross-server goals as tasks (finding 52). Its hash is in the manifest too.
+
+And ``corpus-enterprise.json`` from ``tests/fixtures/brain_eval/enterprise/*.yaml``,
+the same way: every core server and skill plus the enterprise pack's servers and
+skills, with only its goals as tasks, for the shared use case test.
+
 Usage:
     # Rebuild corpus.json and the manifest after editing a domain file
     uv run python scripts/brain_eval/build_corpus.py
 
     # Also write padded corpora to a scratch directory
     uv run python scripts/brain_eval/build_corpus.py --scale 1000 --scale 10000 \\
+        --padded-dir /tmp/brain-eval
+
+    # Pad the enterprise corpus to 5,000 tools, half of them look-alike copies of its
+    # servers (another region, business unit or stage of life, same tool names)
+    uv run python scripts/brain_eval/build_corpus.py --lookalike 5000 \\
         --padded-dir /tmp/brain-eval
 
     # Check that the committed corpus.json is up to date (exits 1 if not)
@@ -36,11 +49,14 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from brain_eval.corpus import (  # noqa: E402
     DEFAULT_SEED,
+    LOOKALIKE_DEFAULT_SHARE,
     Corpus,
     CorpusError,
     DomainFile,
     build_core,
+    build_flows,
     pad_corpus,
+    pad_lookalike,
 )
 
 logging.basicConfig(
@@ -52,6 +68,10 @@ logger = logging.getLogger(__name__)
 FIXTURE_DIR: Path = _REPO_ROOT / "tests" / "fixtures" / "brain_eval"
 DOMAINS_DIR: Path = FIXTURE_DIR / "domains"
 CORPUS_FILE: Path = FIXTURE_DIR / "corpus.json"
+FLOWS_DIR: Path = FIXTURE_DIR / "flows"
+FLOWS_FILE: Path = FIXTURE_DIR / "corpus-flows.json"
+ENTERPRISE_DIR: Path = FIXTURE_DIR / "enterprise"
+ENTERPRISE_FILE: Path = FIXTURE_DIR / "corpus-enterprise.json"
 MANIFEST_FILE: Path = FIXTURE_DIR / "manifest.json"
 SKILLS_DIR: Path = FIXTURE_DIR / "skills"
 DEFAULT_SCALES: tuple[int, ...] = (1000, 10000)
@@ -113,13 +133,25 @@ def build_manifest(
     core: Corpus,
     scales: tuple[int, ...],
     padded_dir: Path | None,
+    flows: Corpus | None = None,
+    enterprise: Corpus | None = None,
 ) -> dict:
-    """Pad the corpus to each scale, optionally write it, and return the manifest."""
+    """Pad the corpus to each scale, optionally write it, and return the manifest.
+
+    With ``flows`` or ``enterprise``, the manifest also records that corpus's hash.
+    """
     manifest: dict = {
         "seed": core.seed,
         "core": {"sha256": _sha256(corpus_json(core)), **core.stats()},
         "scales": {},
     }
+    if flows is not None:
+        manifest["flows"] = {"sha256": _sha256(corpus_json(flows)), **flows.stats()}
+    if enterprise is not None:
+        manifest["enterprise"] = {
+            "sha256": _sha256(corpus_json(enterprise)),
+            **enterprise.stats(),
+        }
     for scale in scales:
         padded = pad_corpus(core, scale)
         text = corpus_json(padded)
@@ -137,6 +169,27 @@ def build_manifest(
     return manifest
 
 
+def write_lookalike(
+    enterprise: Corpus,
+    targets: list[int],
+    share: float,
+    padded_dir: Path,
+) -> None:
+    """Write the enterprise corpus padded with look-alikes and filler to each target."""
+    padded_dir.mkdir(parents=True, exist_ok=True)
+    for target in targets:
+        padded = pad_lookalike(enterprise, target, share)
+        text = corpus_json(padded)
+        path = padded_dir / f"corpus-enterprise-lookalike-{target}.json"
+        path.write_text(text, encoding="utf-8", newline="\n")
+        lookalikes = [s for s in padded.servers if s.padding and not s.name.startswith("pad-")]
+        logger.info(
+            f"Wrote {path}: {padded.tool_count()} tools on {len(padded.servers)} servers, "
+            f"{sum(len(s.tools) for s in lookalikes)} tools on {len(lookalikes)} look-alike "
+            f"servers, sha256 {_sha256(text)}"
+        )
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Build the frozen brain-eval corpus from the domain files.",
@@ -151,6 +204,9 @@ def _parse_args() -> argparse.Namespace:
         "--domains", type=Path, default=DOMAINS_DIR, help=f"Domain files (default: {DOMAINS_DIR})"
     )
     parser.add_argument(
+        "--flows", type=Path, default=FLOWS_DIR, help=f"Long-flow goal files (default: {FLOWS_DIR})"
+    )
+    parser.add_argument(
         "--seed", type=int, default=DEFAULT_SEED, help=f"Padding seed (default: {DEFAULT_SEED})"
     )
     parser.add_argument(
@@ -161,6 +217,20 @@ def _parse_args() -> argparse.Namespace:
         help="Tool count to pad to; repeatable (default: 1000 and 10000)",
     )
     parser.add_argument("--padded-dir", type=Path, default=None, help="Write padded corpora here")
+    parser.add_argument(
+        "--lookalike",
+        type=int,
+        action="append",
+        default=None,
+        help="Also pad the enterprise corpus to this many tools with look-alike copies of its "
+        "servers and filler; repeatable; needs --padded-dir",
+    )
+    parser.add_argument(
+        "--lookalike-share",
+        type=float,
+        default=LOOKALIKE_DEFAULT_SHARE,
+        help=f"Share of the added tools from look-alikes (default: {LOOKALIKE_DEFAULT_SHARE})",
+    )
     parser.add_argument(
         "--check", action="store_true", help="Fail if corpus.json or manifest.json is out of date"
     )
@@ -176,17 +246,32 @@ def main() -> int:
     scales = tuple(args.scale) if args.scale else DEFAULT_SCALES
     started = time.perf_counter()
     try:
-        core = build_core(load_domains(args.domains), seed=args.seed)
+        domains = load_domains(args.domains)
+        core = build_core(domains, seed=args.seed)
+        flows = build_flows(domains, load_domains(args.flows), seed=args.seed)
+        enterprise = build_flows(domains, load_domains(ENTERPRISE_DIR), seed=args.seed)
     except CorpusError as error:
         logger.error(str(error))
         return 1
     logger.info(f"Core corpus:\n{json.dumps(core.stats(), indent=2)}")
-    text = corpus_json(core)
-    manifest = (
-        json.dumps(build_manifest(core, scales, args.padded_dir), indent=2, sort_keys=True) + "\n"
-    )
-
-    outputs = {CORPUS_FILE: text, MANIFEST_FILE: manifest, **skill_files(core)}
+    logger.info(f"Flow corpus:\n{json.dumps(flows.stats(), indent=2)}")
+    manifest = build_manifest(core, scales, args.padded_dir, flows=flows, enterprise=enterprise)
+    if args.lookalike:
+        if args.padded_dir is None:
+            logger.error("--lookalike needs --padded-dir")
+            return 1
+        try:
+            write_lookalike(enterprise, args.lookalike, args.lookalike_share, args.padded_dir)
+        except CorpusError as error:
+            logger.error(str(error))
+            return 1
+    outputs = {
+        CORPUS_FILE: corpus_json(core),
+        FLOWS_FILE: corpus_json(flows),
+        ENTERPRISE_FILE: corpus_json(enterprise),
+        MANIFEST_FILE: json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        **skill_files(core),
+    }
     if args.check:
         stale = [
             str(path.relative_to(FIXTURE_DIR))
@@ -198,7 +283,10 @@ def main() -> int:
                 f"Out of date: {', '.join(stale)}. Run scripts/brain_eval/build_corpus.py and commit the result."
             )
             return 1
-        logger.info("corpus.json, manifest.json and the SKILL.md files are up to date")
+        logger.info(
+            "corpus.json, corpus-flows.json, corpus-enterprise.json, manifest.json and the "
+            "SKILL.md files are up to date"
+        )
         return 0
 
     for path, content in outputs.items():

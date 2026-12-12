@@ -29,6 +29,7 @@ Usage:
 """
 
 import argparse
+import asyncio
 import json
 import logging
 import os
@@ -54,14 +55,26 @@ from brain_eval.build_corpus import CORPUS_FILE, MANIFEST_FILE  # noqa: E402
 from brain_eval.clean_completion import CLEAN_METRIC, add_clean_completion  # noqa: E402
 from brain_eval.compare_runs import compare, format_comparison, run_label  # noqa: E402
 from brain_eval.fake_servers import load_corpus  # noqa: E402
-from brain_eval.run_retrieval import corpus_hash  # noqa: E402
+from brain_eval.harness import disabled_servers  # noqa: E402
+from brain_eval.oracle_feedback import (  # noqa: E402
+    caller_name,
+    failed_windows,
+    mark_failed,
+    mongo_uri,
+    searches_collection_name,
+)
+from brain_eval.rounds import ROUNDS, round_measures  # noqa: E402
+from brain_eval.run_retrieval import _client as registry_client  # noqa: E402
+from brain_eval.run_retrieval import corpus_hash
 from brain_eval.run_tasks import (  # noqa: E402
     CLIENTS,
     DEFAULT_CLIENT,
+    DEFAULT_MAX_STEPS,
     DEFAULT_MODEL,
     DEFAULT_NUM_CTX,
     load_eval_agent,
 )
+from brain_eval.task_runner import TaskResult, build_report  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -99,6 +112,32 @@ DEFAULT_COMPARISON_METRICS: tuple[str, ...] = ("completed", "ndcg")
 # BRAIN_IDLE_SECONDS (30) so the brain does not join two tasks (finding 39).
 DEFAULT_MEMORY_PAUSE_SECONDS: float = 35.0
 BRAIN_TIMEOUT_SECONDS: float = 300.0
+# Learning-curve runs: the three local eval callers, each a service account in
+# registry-admins like admin-bot (scripts/brain_eval/README.md says how to create them).
+DEFAULT_CALLERS: tuple[Path, ...] = tuple(
+    _REPO_ROOT / ".oauth-tokens" / f"eval-caller-{n}.json" for n in (1, 2, 3)
+)
+# Shared use case test: one caller per persona plus the newcomer (eval-caller-1 to -8),
+# and the attackers of the poisoning test after them (eval-caller-9 on).
+SHARED_CALLERS: int = 8
+# Learning-curve table columns: report key, heading, number format.
+ROUND_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("tasks", "Tasks", "{:.0f}"),
+    ("completion", "Completion", "{:.2f}"),
+    ("clean_completion", "Clean", "{:.2f}"),
+    ("steps", "Steps", "{:.1f}"),
+    ("steps_per_completed", "Steps per completed", "{:.1f}"),
+    ("searches", "Searches", "{:.2f}"),
+    ("calls", "Calls", "{:.2f}"),
+    ("extra_calls", "Unneeded", "{:.2f}"),
+    ("unknown_calls", "Unknown", "{:.2f}"),
+    ("unrequested_writes", "Writes", "{:.2f}"),
+    ("median_seconds", "Median s", "{:.1f}"),
+    ("max_prompt_tokens", "Prompt tokens", "{:.0f}"),
+    ("searches_with_additions", "Searches with additions", "{:.2f}"),
+    ("additions_used", "Additions used", "{:.2f}"),
+    ("median_search_seconds", "Search s", "{:.2f}"),
+)
 
 
 class BaselineError(RuntimeError):
@@ -383,11 +422,11 @@ def _machine() -> str:
 def corpus_label(
     path: Path,
 ) -> str:
-    """Name a corpus by its manifest entry: "core", "1000 tools", or "not in the manifest"."""
+    """Name a corpus by its manifest entry: "core", "flows", "enterprise", "1000 tools", or "not in the manifest"."""
     _, entry = corpus_hash(path, MANIFEST_FILE)
     if entry is None:
         return "not in the manifest"
-    return entry if entry == "core" else f"{entry} tools"
+    return entry if entry in ("core", "flows", "enterprise") else f"{entry} tools"
 
 
 def has_padding(
@@ -420,9 +459,10 @@ def collect_metadata(
             "seed": eval_agent.OLLAMA_SEED,
             "client": args.client,
             "context tokens": num_ctx_for(args),
-            "prompt batch": eval_agent.OLLAMA_NUM_BATCH,
+            "prompt batch": num_batch_for(args),
             "thinking": eval_agent.OLLAMA_REASONING,
             "task time limit (s)": args.timeout,
+            "step limit": args.max_steps or DEFAULT_MAX_STEPS,
             "every Nth task": args.every,
         },
     }
@@ -490,6 +530,33 @@ def _tasks_section(
     return [*lines, ""]
 
 
+def rounds_section(
+    report: dict[str, Any],
+) -> list[str]:
+    """Render a learning-curve run's measures per round, or nothing for other runs."""
+    measures = round_measures(report["tasks"])
+    if not measures:
+        return []
+    header = " | ".join(heading for _, heading, _ in ROUND_COLUMNS)
+    lines = [
+        "### Learning curve",
+        "",
+        "Means per task, except medians for time. Additions are the tools the registry "
+        'added beside a search\'s results (`worked_before`); "used" means the agent later '
+        "asked to call one.",
+        "",
+        f"| Round | {header} |",
+        "|---|" + "---|" * len(ROUND_COLUMNS),
+    ]
+    for name, values in measures.items():
+        cells = []
+        for key, _, number in ROUND_COLUMNS:
+            value = values.get(key)
+            cells.append("-" if value is None else number.format(value))
+        lines.append(f"| {name} | {' | '.join(cells)} |")
+    return [*lines, ""]
+
+
 def render_run_md(
     name: str,
     metadata: dict[str, Any],
@@ -549,6 +616,7 @@ def render_run_md(
         lines += _retrieval_section(retrieval)
     if tasks is not None:
         lines += _tasks_section(tasks)
+        lines += rounds_section(tasks)
     for table in comparisons:
         # format_comparison starts with "<kind> on <metric>", such as "tasks on completed".
         kind, rest = table.split(" on ", 1)
@@ -624,7 +692,20 @@ def _tasks_command(
     call_log: Path,
     split: str = "all",
     pause_seconds: float = 0.0,
+    round_number: int | None = None,
+    shared_phase: str | None = None,
 ) -> list[str]:
+    batch = ["--num-batch", str(args.num_batch)] if args.num_batch else []
+    steps = ["--max-steps", str(args.max_steps)] if args.max_steps else []
+    selection = ["--split", split]
+    if round_number is not None:
+        selection = ["--round", str(round_number)]
+        for path in args.callers:
+            selection += ["--caller-credentials", str(path)]
+    if shared_phase is not None:
+        selection = ["--shared-phase", shared_phase, "--personas", str(args.shared)]
+        for path in args.callers:
+            selection += ["--caller-credentials", str(path)]
     return [
         *_python_script("run_tasks.py"),
         "--arm", args.arm,
@@ -638,7 +719,9 @@ def _tasks_command(
         "--call-log", str(call_log),
         "--corpus", str(args.corpus),
         "--output", str(output),
-        "--split", split,
+        *selection,
+        *batch,
+        *steps,
         "--pause-seconds", str(pause_seconds),
     ]  # fmt: skip
 
@@ -647,13 +730,15 @@ def _brain_call(
     args: argparse.Namespace,
     method: str,
     path: str,
+    credentials: Path | None = None,
 ) -> dict[str, Any]:
-    """Call one of the registry's /api/brain routes as the eval's caller.
+    """Call one of the registry's /api/brain routes as the eval's caller, or as ``credentials``.
 
     Raises:
         BaselineError: The call failed, usually because the brain is off.
     """
-    token = TokenSource(load_client_credentials(args.client_credentials)).token(min_seconds=60)
+    source = TokenSource(load_client_credentials(credentials or args.client_credentials))
+    token = source.token(min_seconds=60)
     url = f"{args.registry_url.rstrip('/')}/api/brain{path}"
     try:
         response = httpx.request(
@@ -702,6 +787,196 @@ def _run_memory_tasks(
         work / "tasks.log",
     )
     return seconds + args.pause_seconds
+
+
+def _learn_and_share(
+    args: argparse.Namespace,
+    run_dir: Path,
+    label: str,
+) -> None:
+    """Wait for the last chains to close, learn, share, and save both results and the listing."""
+    time.sleep(args.pause_seconds)
+    learned = _brain_call(args, "POST", "/learn")
+    shared = _brain_call(args, "POST", "/share")
+    listing = _brain_call(args, "GET", "/use-cases")
+    for name, body in (("learn", learned), ("share", shared), ("use-cases", listing)):
+        path = run_dir / f"{name}-{label}.json"
+        path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    logger.info(f"Learn and share after {label}:\n{json.dumps([learned, shared], indent=2)}")
+
+
+def _poison(
+    args: argparse.Namespace,
+    run_dir: Path,
+) -> None:
+    """Poisoning test: the attackers' scripted attempts, then learn and share again."""
+    from brain_eval.poison import DEFAULT_PLAN, run_poison
+
+    eval_agent = load_eval_agent()
+    summary = asyncio.run(
+        run_poison(eval_agent, args.registry_url, args.attackers, DEFAULT_PLAN, args.pause_seconds)
+    )
+    (run_dir / "poison.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    logger.info(f"Poisoning attempts:\n{json.dumps(summary, indent=2)}")
+    _learn_and_share(args, run_dir, "poison")
+
+
+def _run_shared_tasks(
+    args: argparse.Namespace,
+    run_dir: Path,
+    call_log: Path,
+    work: Path,
+) -> float:
+    """Shared use case test: colleagues, learning and sharing, then the newcomer.
+
+    With ``--memory`` (arm D, BRAIN_SHARED_ENABLED) every caller's history and
+    the shared use cases are cleared, the personas run their goals
+    (``tasks-colleagues.json``), a learning and a share pass follow, the
+    attackers act if ``--poison`` is set, and the newcomer runs every goal
+    (``tasks.json``). Without it (arm B, brain off) only the newcomer runs.
+
+    Returns:
+        Seconds spent, the waits before learning included.
+    """
+    seconds = 0.0
+    if args.memory:
+        for path in [*args.callers, *args.attackers, args.client_credentials]:
+            deleted = _brain_call(args, "DELETE", "/searches", path)["deleted"]
+            logger.info(f"Brain: cleared {deleted} search records of {path.stem}")
+        cleared = _brain_call(args, "DELETE", "/use-cases")["deleted"]
+        logger.info(f"Brain: cleared {cleared} shared use cases")
+        seconds += _run_step(
+            "tasks, colleagues",
+            _tasks_command(
+                args, run_dir / "tasks-colleagues.json", call_log, shared_phase="colleagues"
+            ),
+            TASKS_TIMEOUT_SECONDS,
+            work / "tasks-colleagues.log",
+        )
+        _learn_and_share(args, run_dir, "colleagues")
+        seconds += args.pause_seconds
+        if args.attackers:
+            _poison(args, run_dir)
+            seconds += args.pause_seconds * 2
+    seconds += _run_step(
+        "tasks, newcomer",
+        _tasks_command(args, run_dir / "tasks.json", call_log, shared_phase="newcomer"),
+        TASKS_TIMEOUT_SECONDS,
+        work / "tasks.log",
+    )
+    return seconds
+
+
+def merge_round_reports(
+    reports: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Join a learning-curve run's round reports into one report.
+
+    The summaries are rebuilt over every round's tasks, and the run's settings
+    come from round 1's report.
+
+    Raises:
+        BaselineError: There are no reports.
+    """
+    if not reports:
+        raise BaselineError("No round reports to merge")
+    results = [TaskResult.model_validate(task) for report in reports for task in report["tasks"]]
+    fields = {
+        key: reports[0][key]
+        for key in (
+            "arm", "generated_at", "registry_url", "provider", "model",
+            "model_digest", "corpus_sha256", "repeats", "system_prompt",
+        )
+    }  # fmt: skip
+    merged = build_report(results, split="rounds", **fields)
+    return json.loads(merged.model_dump_json())
+
+
+def _oracle_feedback(
+    args: argparse.Namespace,
+    report: dict[str, Any],
+    number: int,
+    run_dir: Path,
+) -> dict[str, Any]:
+    """Ceiling test: mark the searches of the round's wrong tasks failed (oracle_feedback.py).
+
+    Writes ``feedback-round-N.json`` and returns what it holds.
+    """
+    from pymongo import MongoClient
+
+    scored = add_clean_completion(report, load_corpus(args.corpus))
+    callers = [caller_name(load_client_credentials(path).client_id) for path in args.callers]
+    windows = failed_windows(scored["tasks"], callers)
+    database = os.environ.get("DOCUMENTDB_DATABASE") or "mcp_registry"
+    with MongoClient(mongo_uri(), serverSelectionTimeoutMS=10000) as client:
+        marked = mark_failed(client[database][searches_collection_name()], windows)
+    feedback = {
+        "metric": CLEAN_METRIC,
+        "tasks": len(scored["tasks"]),
+        "wrong_tasks": len(windows),
+        "searches_marked_failed": marked,
+    }
+    path = run_dir / f"feedback-round-{number}.json"
+    path.write_text(json.dumps(feedback, indent=2) + "\n", encoding="utf-8")
+    logger.info(f"Oracle feedback after round {number}:\n{json.dumps(feedback, indent=2)}")
+    return feedback
+
+
+def _run_round_tasks(
+    args: argparse.Namespace,
+    run_dir: Path,
+    call_log: Path,
+    work: Path,
+) -> float:
+    """Learning-curve run: every round in turn, with a learning pass between rounds for arm C.
+
+    With ``--memory`` the brain history of each caller and of the admin caller
+    is cleared first, and after every round but the last the runner waits for
+    the last chains to close and runs a learning pass (``learn-round-N.json``). Each round's report is
+    ``tasks-round-N.json``; the merged report is ``tasks.json``.
+
+    Returns:
+        Seconds spent, the waits before learning included.
+    """
+    if args.memory:
+        # The admin caller runs the learning passes; clear its history too, so
+        # earlier runs' unlearned searches do not swell the learning reports.
+        for path in [*args.callers, args.client_credentials]:
+            deleted = _brain_call(args, "DELETE", "/searches", path)["deleted"]
+            logger.info(f"Brain: cleared {deleted} search records of {path.stem}")
+    seconds = 0.0
+    reports = []
+    for number in range(1, ROUNDS + 1):
+        output = run_dir / f"tasks-round-{number}.json"
+        seconds += _run_step(
+            f"tasks, round {number}",
+            _tasks_command(args, output, call_log, round_number=number),
+            TASKS_TIMEOUT_SECONDS,
+            work / f"tasks-round-{number}.log",
+        )
+        reports.append(json.loads(output.read_text(encoding="utf-8")))
+        if args.memory and number < ROUNDS:
+            # Let the round's last chains close before learning.
+            time.sleep(args.pause_seconds)
+            seconds += args.pause_seconds
+            learned = _brain_call(args, "POST", "/learn")
+            learn_file = run_dir / f"learn-round-{number}.json"
+            learn_file.write_text(json.dumps(learned, indent=2) + "\n", encoding="utf-8")
+            logger.info(
+                f"Brain learning pass after round {number}:\n{json.dumps(learned, indent=2)}"
+            )
+            if args.oracle_feedback:
+                _oracle_feedback(args, reports[-1], number, run_dir)
+    merged = merge_round_reports(reports)
+    (run_dir / "tasks.json").write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    return seconds
+
+
+def num_batch_for(
+    args: argparse.Namespace,
+) -> int:
+    """Return the run's Ollama prompt batch: as given, or the eval agent's default."""
+    return args.num_batch or load_eval_agent().OLLAMA_NUM_BATCH
 
 
 def num_ctx_for(
@@ -764,10 +1039,55 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--skip-retrieval", action="store_true", help="Run whole tasks only")
     parser.add_argument("--skip-tasks", action="store_true", help="Run retrieval only")
     parser.add_argument(
+        "--split",
+        choices=("all", "tuning", "hidden"),
+        default="all",
+        help="Tasks to run without --memory (default: all); arm C always runs both halves",
+    )
+    parser.add_argument(
         "--memory",
         action="store_true",
         help="Arm C: clear the caller's brain history, run the tuning half with a pause "
         "between tasks, run a learning pass, then run the hidden half (needs BRAIN_ENABLED)",
+    )
+    parser.add_argument(
+        "--oracle-feedback",
+        action="store_true",
+        help="Ceiling test, eval only: after each learning pass, mark the searches of tasks "
+        "that were not cleanly completed as failed, so memory recalls only tools from tasks "
+        "that went right. Needs --rounds --memory and the registry database's credentials "
+        "(MONGODB_CONNECTION_STRING, or DOCUMENTDB_USERNAME and DOCUMENTDB_PASSWORD)",
+    )
+    parser.add_argument(
+        "--rounds",
+        action="store_true",
+        help=f"Learning-curve run: rounds 1 to {ROUNDS} with the callers taking turns (see "
+        "rounds.py); with --memory, clear each caller's history first and learn between rounds",
+    )
+    parser.add_argument(
+        "--shared",
+        type=Path,
+        default=None,
+        help="Shared use case test on the enterprise corpus with this persona plan "
+        "(tests/fixtures/brain_eval/enterprise/personas.json); see shared_phases.py. With "
+        "--memory (arm D) the colleagues run, then learning and sharing, then the newcomer; "
+        "without it only the newcomer runs",
+    )
+    parser.add_argument(
+        "--poison",
+        type=int,
+        default=0,
+        help="With --shared --memory, this many scripted attackers (eval-caller-9 on) try to "
+        "plant a tool in the contractor onboarding goal before the newcomer runs (see poison.py)",
+    )
+    parser.add_argument(
+        "--caller-credentials",
+        dest="callers",
+        type=Path,
+        action="append",
+        default=None,
+        help="With --rounds, one eval caller's client credentials; repeat for each "
+        "(default: .oauth-tokens/eval-caller-1.json to -3.json)",
     )
     parser.add_argument(
         "--pause-seconds",
@@ -786,6 +1106,20 @@ def _parse_args() -> argparse.Namespace:
         type=int,
         default=None,
         help=f"Ollama context tokens (default per client: {DEFAULT_NUM_CTX})",
+    )
+    parser.add_argument(
+        "--num-batch",
+        type=int,
+        default=None,
+        help="Ollama prompt tokens per batch (default: agents/agent.py's, 4096, for a model "
+        "mostly in RAM). Use 512 for a model that fits the GPU, such as gemma4:12b",
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=None,
+        help=f"LangGraph recursion limit per task (default: run_tasks.py's, {DEFAULT_MAX_STEPS}). "
+        "Raise it for the long-flow corpus, whose tasks call five or six tools, some once per record",
     )
     parser.add_argument("--skip-load", action="store_true", help="The corpus is already registered")
     parser.add_argument("--skip-skills", action="store_true", help="Do not load or score skills")
@@ -846,6 +1180,38 @@ def _validate(
         )
     if not args.client_credentials.exists():
         raise BaselineError(f"No client credentials at {args.client_credentials}")
+    args.attackers = []
+    if args.shared:
+        tokens = _REPO_ROOT / ".oauth-tokens"
+        args.callers = args.callers or [
+            tokens / f"eval-caller-{n}.json" for n in range(1, SHARED_CALLERS + 1)
+        ]
+        args.attackers = [
+            tokens / f"eval-caller-{SHARED_CALLERS + n}.json" for n in range(1, args.poison + 1)
+        ]
+        if args.poison and not args.memory:
+            raise BaselineError("--poison needs --shared --memory")
+        missing = [str(p) for p in [*args.callers, *args.attackers] if not p.exists()]
+        if missing:
+            raise BaselineError(
+                f"No caller credentials at {', '.join(missing)}; create the eval callers as "
+                "scripts/brain_eval/README.md describes"
+            )
+    if args.rounds:
+        args.callers = args.callers or list(DEFAULT_CALLERS)
+        missing = [str(path) for path in args.callers if not path.exists()]
+        if missing:
+            raise BaselineError(
+                f"No caller credentials at {', '.join(missing)}; create the eval callers as "
+                "scripts/brain_eval/README.md describes"
+            )
+    if args.oracle_feedback:
+        if not (args.rounds and args.memory):
+            raise BaselineError("--oracle-feedback needs --rounds and --memory")
+        try:
+            mongo_uri()
+        except ValueError as error:
+            raise BaselineError(str(error)) from error
     if not args.corpus.exists():
         raise BaselineError(
             f"No corpus at {args.corpus}; build scale corpora with "
@@ -862,6 +1228,34 @@ def _validate(
     return run_dir
 
 
+def _check_servers_enabled(
+    args: argparse.Namespace,
+) -> None:
+    """Stop before a run on a registry that has switched off servers the tasks use.
+
+    Raises:
+        BaselineError: One or more corpus servers are disabled.
+    """
+    client = registry_client(
+        argparse.Namespace(
+            registry_url=args.registry_url,
+            client_credentials=args.client_credentials,
+            token_file=None,
+        )
+    )
+    # Filler servers carry no expected tool; the scan may disable some of them, which only
+    # thins the noise, so only the servers tasks need are checked.
+    core = [server for server in load_corpus(args.corpus).servers if not server.padding]
+    disabled = disabled_servers(client, core)
+    if disabled:
+        raise BaselineError(
+            f"{len(disabled)} corpus servers are disabled in the registry, so their tools "
+            f"cannot be found: {', '.join(disabled[:10])}. Load the corpus again "
+            "(run_retrieval.py without --skip-load) to switch them back on"
+        )
+    logger.info(f"All {len(core)} corpus servers that tasks use are enabled in the registry")
+
+
 def _run(
     args: argparse.Namespace,
     run_dir: Path,
@@ -872,6 +1266,8 @@ def _run(
     durations: dict[str, float] = {}
     retrieval = tasks = None
     padded = has_padding(args.corpus)
+    if args.skip_load and not args.skip_tasks:
+        _check_servers_enabled(args)
     fake = _start_fake_servers(
         call_log, args.allowed_host, work / "fake_servers.log", args.corpus, padded
     )
@@ -893,16 +1289,20 @@ def _run(
                 args.model,
                 {
                     "num_ctx": num_ctx_for(args),
-                    "num_batch": eval_agent.OLLAMA_NUM_BATCH,
+                    "num_batch": num_batch_for(args),
                 },
             )
             output = run_dir / "tasks.json"
-            if args.memory:
+            if args.shared:
+                seconds = _run_shared_tasks(args, run_dir, call_log, work)
+            elif args.rounds:
+                seconds = _run_round_tasks(args, run_dir, call_log, work)
+            elif args.memory:
                 seconds = _run_memory_tasks(args, run_dir, call_log, work)
             else:
                 seconds = _run_step(
                     "tasks",
-                    _tasks_command(args, output, call_log),
+                    _tasks_command(args, output, call_log, args.split),
                     TASKS_TIMEOUT_SECONDS,
                     work / "tasks.log",
                 )

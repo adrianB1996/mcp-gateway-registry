@@ -464,6 +464,15 @@ class SemanticSearchRequest(BaseModel):
         max_length=512,
         description="Natural language query. Can be empty when filtering by tags only.",
     )
+    use_case: str | None = Field(
+        default=None,
+        max_length=512,
+        description=(
+            "Optional one-sentence summary of what the user is trying to do. Does not "
+            "change the results; when personal memory (BRAIN_ENABLED) is on, worked_before "
+            "matches it to the caller's past use cases instead of matching the query."
+        ),
+    )
     entity_types: list[str] | None = Field(
         default=None,
         description=(
@@ -1400,7 +1409,7 @@ async def semantic_search(
     # Personal memory (registry/brain/): adds search_id and worked_before for the
     # caller and changes nothing else. Off unless BRAIN_ENABLED, and then the
     # response is exactly the model above.
-    brain_fields = await on_search(user_context, effective_query, search_repo)
+    brain_fields = await on_search(user_context, effective_query, search_repo, request.use_case)
     if brain_fields is None:
         return response
     return JSONResponse({**response.model_dump(mode="json", by_alias=True), **brain_fields})

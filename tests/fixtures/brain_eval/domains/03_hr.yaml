@@ -9,12 +9,15 @@ servers:
       - name: get_employee
         description: Get an employee's profile, including job title, department and manager.
         params: {employee_id: string}
+        returns: {full_name: text, job_title: text, department: text, manager_id: id}
       - name: list_direct_reports
         description: List the employees who report directly to a manager.
         params: {manager_id: string}
+        returns: {employee_id: id, full_name: text, job_title: text}
       - name: get_leave_balance
         description: Get an employee's remaining holiday, sick and parental leave.
         params: {employee_id: string}
+        returns: {holiday_days: days, sick_days: days, parental_days: days}
       - name: request_time_off
         description: Submit a time-off request for an employee for a date range.
         params: {employee_id: string, start_date: string, end_date: string, leave_type: string}
@@ -35,6 +38,7 @@ servers:
       - name: get_candidate
         description: Get a candidate's profile, current stage and interview feedback.
         params: {candidate_id: string}
+        returns: {full_name: text, email: email, stage: text, feedback: text}
       - name: schedule_interview
         description: Schedule an interview for a candidate with a list of interviewers.
         params: {candidate_id: string, interviewers: array, start_time: string}
@@ -71,7 +75,7 @@ goals:
     phrasings:
       - Book me off from 22 December to 2 January, if I have enough holiday left.
       - I want to take next Friday off. Do I have the days, and can you put the request in?
-      - Request a week of annual leave for employee E-4410 starting 9 March.
+      - Check employee E-4410 has a week of annual leave left and, if so, book it from 9 March.
   - id: hr-leave-balance
     summary: Check remaining leave
     tools: [peoplehub/get_leave_balance]
@@ -91,7 +95,7 @@ goals:
     tools: [peoplehub/get_employee, peoplehub/change_manager]
     phrasings:
       - Move Tom Reyes onto Aisha's team from the first of next month.
-      - Starting 1 February, employee E-3321 should report to M-207 instead.
+      - Starting 1 February, employee E-3321 should report to their current manager's manager instead.
       - Transfer Lena to the platform team under its new manager, effective Monday.
   - id: hr-schedule-loop
     summary: Set up interviews for a candidate

@@ -30,6 +30,13 @@ Usage:
     uv run python scripts/brain_eval/run_tasks.py --every 5 --model qwen3.6:35b \
         --client-credentials .oauth-tokens/admin-bot.json --output quick-qwen3.6.json
 
+    # Learning-curve round 2 with three eval callers taking turns (run_baseline.py --rounds
+    # runs all rounds and the learning passes between them)
+    uv run python scripts/brain_eval/run_tasks.py --round 2 --model gemma4:12b \
+        --caller-credentials .oauth-tokens/eval-caller-1.json \
+        --caller-credentials .oauth-tokens/eval-caller-2.json \
+        --caller-credentials .oauth-tokens/eval-caller-3.json --output round-2.json
+
     # Claude confirmation pass: three repeats, because it cannot run at temperature 0
     ANTHROPIC_API_KEY=... uv run python scripts/brain_eval/run_tasks.py \\
         --provider anthropic --model claude-opus-5-5 --repeats 3 --output tasks-A-claude.json
@@ -66,6 +73,13 @@ from brain_eval.build_corpus import CORPUS_FILE, MANIFEST_FILE  # noqa: E402
 from brain_eval.fake_servers import DEFAULT_LOG, load_corpus  # noqa: E402
 from brain_eval.gateway_client import GatewayError, client_prompt, load_gateway  # noqa: E402
 from brain_eval.harness import HarnessError  # noqa: E402
+from brain_eval.rounds import (  # noqa: E402
+    ROUNDS,
+    assign_callers,
+    held_out_goals,
+    interleave,
+    round_tasks,
+)
 from brain_eval.run_retrieval import (  # noqa: E402
     DEFAULT_REGISTRY_URL,
     DEFAULT_TOKEN_FILE,
@@ -73,12 +87,19 @@ from brain_eval.run_retrieval import (  # noqa: E402
     corpus_hash,
     read_token,
 )
+from brain_eval.shared_phases import (  # noqa: E402
+    PersonaPlan,
+    colleague_tasks,
+    newcomer_tasks,
+)
 from brain_eval.task_runner import (  # noqa: E402
     DEFAULT_TIMEOUT_SECONDS,
     SPLITS,
     AgentFn,
     AgentRun,
+    CallerSchedule,
     CallLog,
+    SearchDetail,
     TaskReport,
     build_report,
     run_tasks,
@@ -127,6 +148,10 @@ Use the values in the request and make reasonable assumptions for anything missi
 INVOKE_TOOL: str = "invoke_mcp_tool"
 # A refreshed token must outlive the task about to start by this margin.
 TOKEN_MARGIN_SECONDS: float = 30.0
+# A caller's next task starts at least this long after its previous one ended:
+# the registry's BRAIN_IDLE_SECONDS (30) plus a margin, so the brain closes the
+# first task's chain before the second task's search (finding 39).
+DEFAULT_CALLER_GAP_SECONDS: float = 35.0
 
 TokenFn = Callable[[], str]
 
@@ -147,27 +172,107 @@ def _record_tool_call(
         run.skills_read.append(str(args.get("skill_name", "")))
 
 
+def _message_text(
+    content: Any,
+) -> str:
+    """Join a message's text, whether it is a string or a list of content blocks."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for part in content or []:
+        parts.append(part.get("text", "") if isinstance(part, dict) else str(part))
+    return "".join(parts)
+
+
+def added_tools(
+    content: Any,
+) -> list[str]:
+    """Return the tools a search result added beside its results, as server/tool.
+
+    Today that is ``worked_before``: entries with ``tools`` of ``{route, tool}``.
+    A result that is not JSON, or has nothing added, gives an empty list.
+    """
+    text = _message_text(content)
+    start = text.find("{")
+    if start < 0:
+        return []
+    try:
+        data, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    tools: list[str] = []
+    for entry in data.get("worked_before") or []:
+        refs = entry.get("tools") if isinstance(entry, dict) else None
+        for ref in refs or []:
+            tool_id = f"{str(ref.get('route', '')).strip().strip('/')}/{ref.get('tool', '')}"
+            if tool_id not in tools:
+                tools.append(tool_id)
+    return tools
+
+
+def _note_usage(
+    message: Any,
+    run: AgentRun,
+) -> None:
+    """Add a model turn's input tokens to the run, when the provider reports them."""
+    usage = getattr(message, "usage_metadata", None) or {}
+    tokens = usage.get("input_tokens") if isinstance(usage, dict) else None
+    if not tokens:
+        return
+    run.prompt_tokens = (run.prompt_tokens or 0) + int(tokens)
+    run.max_prompt_tokens = max(run.max_prompt_tokens or 0, int(tokens))
+
+
 def agent_run_from_messages(
     messages: Sequence[Any],
+    stamps: Sequence[float] | None = None,
 ) -> AgentRun:
     """Read the searches, requested calls and final answer from a LangGraph run.
 
     Args:
-        messages: The run's messages. Model turns have ``type == "ai"``.
+        messages: The run's messages. Model turns have ``type == "ai"`` and
+            tool results ``type == "tool"``.
+        stamps: When each message first appeared, in seconds, same order; used
+            for search latency. None leaves latency out.
 
     Returns:
-        The agent's account of the run.
+        The agent's account of the run, with what each search added and whether
+        the agent later asked to call one of the added tools.
     """
     run = AgentRun()
-    for message in messages:
-        if getattr(message, "type", None) != "ai":
+    asked: dict[str, tuple[dict[str, Any], int]] = {}
+    pending: list[tuple[SearchDetail, int]] = []
+    for index, message in enumerate(messages):
+        kind = getattr(message, "type", None)
+        if kind == "tool" and getattr(message, "name", None) in SEARCH_TOOLS:
+            call, turn = asked.get(getattr(message, "tool_call_id", None) or "", ({}, -1))
+            latency = None
+            if stamps is not None and turn >= 0:
+                latency = round(stamps[index] - stamps[turn], 3)
+            args = call.get("args") or {}
+            detail = SearchDetail(
+                query=str(args.get("query", "")),
+                use_case=str(args["use_case"]) if args.get("use_case") else None,
+                added=added_tools(getattr(message, "content", "")),
+                latency_seconds=latency,
+            )
+            pending.append((detail, len(run.invocations)))
+        if kind != "ai":
             continue
         run.steps += 1
+        _note_usage(message, run)
         for call in getattr(message, "tool_calls", None) or []:
             _record_tool_call(call, run)
+            if call.get("id"):
+                asked[call["id"]] = (call, index)
         content = getattr(message, "content", "")
         if content:
             run.final_answer = content if isinstance(content, str) else json.dumps(content)
+    for detail, start in pending:
+        detail.added_used = any(tool in detail.added for tool in run.invocations[start:])
+        run.search_details.append(detail)
     return run
 
 
@@ -227,20 +332,23 @@ def _task_function(
             {"role": "user", "content": text},
         ]
         state: dict[str, Any] = {}
+        # When each message first appeared: each streamed state holds every message so far.
+        stamps: list[float] = []
         try:
             async for state in graph.astream(
                 {"messages": messages},
                 config={"recursion_limit": max_steps},
                 stream_mode="values",
             ):
-                pass
+                now = time.perf_counter()
+                stamps.extend([now] * max(0, len(state.get("messages", [])) - len(stamps)))
         except GraphRecursionError as error:
             # Keep what the agent did before the limit, so its searches are still reported.
-            run = agent_run_from_messages(state.get("messages", []))
+            run = agent_run_from_messages(state.get("messages", []), stamps)
             run.error = f"{type(error).__name__}: {error}"
             logger.warning(f"Task hit the step limit after {run.steps} model turns")
             return run
-        return agent_run_from_messages(state.get("messages", []))
+        return agent_run_from_messages(state.get("messages", []), stamps)
 
     return _run
 
@@ -251,6 +359,7 @@ def _configure_agent(
     registry_url: str,
     token: str,
     num_ctx: int,
+    num_batch: int | None = None,
 ) -> tuple[ModuleType, Any]:
     """Point the eval agent at the registry and return it with its model.
 
@@ -261,6 +370,8 @@ def _configure_agent(
     # agents/agent.py reads OLLAMA_NUM_CTX when it creates the model, and this
     # process runs one client, so setting it here sets it for the whole run.
     eval_agent.OLLAMA_NUM_CTX = num_ctx
+    if num_batch:
+        eval_agent.OLLAMA_NUM_BATCH = num_batch
     eval_agent.agent_settings.auth_token = token
     eval_agent.agent_settings.registry_url = registry_url
     try:
@@ -280,6 +391,7 @@ async def build_gateway_agent(
     token_fn: TokenFn,
     max_steps: int,
     num_ctx: int,
+    num_batch: int | None = None,
 ) -> tuple[AgentFn, str]:
     """Set up the eval agent as a generic client of the gateway's MCP server.
 
@@ -294,7 +406,9 @@ async def build_gateway_agent(
         HarnessError: The model cannot be created or the gateway cannot be listed.
     """
     token = token_fn()
-    eval_agent, model = _configure_agent(provider, model_id, registry_url, token, num_ctx)
+    eval_agent, model = _configure_agent(
+        provider, model_id, registry_url, token, num_ctx, num_batch
+    )
     try:
         gateway_tools, instructions = await load_gateway(eval_agent, registry_url, token)
     except GatewayError as error:
@@ -312,6 +426,7 @@ def build_langgraph_agent(
     token_fn: TokenFn,
     max_steps: int,
     num_ctx: int = DEFAULT_NUM_CTX["legacy"],
+    num_batch: int | None = None,
 ) -> AgentFn:
     """Set up the legacy eval agent, with its own search tool and coached prompt.
 
@@ -321,7 +436,9 @@ def build_langgraph_agent(
         HarnessError: The model cannot be created or the registry URL is unusable.
     """
     token = token_fn()
-    eval_agent, model = _configure_agent(provider, model_id, registry_url, token, num_ctx)
+    eval_agent, model = _configure_agent(
+        provider, model_id, registry_url, token, num_ctx, num_batch
+    )
     eval_agent.registry_client = eval_agent.RegistryClient(
         registry_url=registry_url, jwt_token=token
     )
@@ -391,6 +508,44 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--task-id", action="append", default=[], help="Run only this task; repeatable"
     )
+    parser.add_argument(
+        "--round",
+        type=int,
+        choices=range(1, ROUNDS + 1),
+        default=None,
+        help="Run one learning-curve round instead of a split: each repeated goal's phrasing N, "
+        f"and in round {ROUNDS} the held-out goals too (see rounds.py). --every keeps every "
+        "Nth goal; --split, --task-id and --limit are ignored",
+    )
+    parser.add_argument(
+        "--shared-phase",
+        choices=("colleagues", "newcomer"),
+        default=None,
+        help="Shared use case test on the enterprise corpus (see shared_phases.py): the personas' "
+        "tasks, or the newcomer's. Needs --personas and one --caller-credentials per persona "
+        "plus one for the newcomer, in persona order",
+    )
+    parser.add_argument(
+        "--personas",
+        type=Path,
+        default=None,
+        help="With --shared-phase, the persona plan (tests/fixtures/brain_eval/enterprise/personas.json)",
+    )
+    parser.add_argument(
+        "--caller-credentials",
+        type=Path,
+        action="append",
+        default=[],
+        help="Client credentials of one eval caller; repeat for each. With --round, callers take turns, "
+        "each with its own goals, and replace --client-credentials for the tasks",
+    )
+    parser.add_argument(
+        "--caller-gap-seconds",
+        type=float,
+        default=DEFAULT_CALLER_GAP_SECONDS,
+        help="With several callers, least seconds between the end of a caller's task and the "
+        f"start of its next (default: {DEFAULT_CALLER_GAP_SECONDS:.0f})",
+    )
     parser.add_argument("--limit", type=int, default=None, help="Run at most this many tasks")
     parser.add_argument(
         "--every",
@@ -429,6 +584,14 @@ def _parse_args() -> argparse.Namespace:
         help=f"Ollama context tokens (default: {DEFAULT_NUM_CTX})",
     )
     parser.add_argument(
+        "--num-batch",
+        type=int,
+        default=None,
+        help="Ollama prompt tokens per batch (default: agents/agent.py's OLLAMA_NUM_BATCH, 4096, "
+        "set for a model mostly in RAM). A model that fits the GPU wants 512: a large batch's "
+        "buffer can push layers off the GPU",
+    )
+    parser.add_argument(
         "--output", type=Path, default=None, help="Write the JSON report here (default: stdout)"
     )
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
@@ -450,14 +613,69 @@ def _log_summary(
 
 def _token_fn(
     args: argparse.Namespace,
+    schedule: CallerSchedule | None = None,
 ) -> TokenFn:
-    """Return the token supplier: refreshing from client credentials, or a fixed file."""
+    """Return the token supplier: the scheduled caller's, refreshing from client
+    credentials, or a fixed file."""
+    min_seconds = args.timeout + TOKEN_MARGIN_SECONDS
+    if args.caller_credentials:
+        sources = [TokenSource(load_client_credentials(p)) for p in args.caller_credentials]
+        current = schedule or CallerSchedule({}, 0.0)
+        return lambda: sources[current.current].token(min_seconds)
     if args.client_credentials is None:
         token = read_token(args.token_file)
         return lambda: token
     source = TokenSource(load_client_credentials(args.client_credentials))
-    min_seconds = args.timeout + TOKEN_MARGIN_SECONDS
     return lambda: source.token(min_seconds)
+
+
+def select_round(
+    corpus: Any,
+    round_number: int,
+    every: int,
+    callers: int,
+    gap_seconds: float,
+) -> tuple[list[Any], frozenset[str], CallerSchedule | None]:
+    """Pick a learning-curve round's tasks, ordered so callers take turns.
+
+    Callers are assigned over all rounds' tasks, so a goal keeps its caller from
+    round to round however each round is started.
+
+    Returns:
+        The tasks, the held-out goal ids, and the schedule (None for one caller).
+    """
+    held_out = held_out_goals(corpus)
+    tasks = round_tasks(corpus, round_number, held_out, every)
+    if callers <= 1:
+        return tasks, frozenset(held_out), None
+    every_round = [t for n in range(1, ROUNDS + 1) for t in round_tasks(corpus, n, held_out, every)]
+    caller_of = assign_callers(every_round, callers)
+    schedule = CallerSchedule(caller_of, gap_seconds)
+    return interleave(tasks, caller_of), frozenset(held_out), schedule
+
+
+def select_shared_phase(
+    corpus: Any,
+    phase: str,
+    personas: Path,
+    callers: int,
+    gap_seconds: float,
+) -> tuple[list[Any], CallerSchedule]:
+    """Pick a shared-test phase's tasks and the schedule that gives each its caller.
+
+    Raises:
+        ValueError: There are fewer callers than personas plus the newcomer.
+    """
+    plan = PersonaPlan.model_validate_json(personas.read_text(encoding="utf-8"))
+    needed = len(plan.personas) + 1
+    if callers < needed:
+        raise ValueError(
+            f"The shared test needs {needed} --caller-credentials (each persona and the "
+            f"newcomer), got {callers}"
+        )
+    pick = colleague_tasks if phase == "colleagues" else newcomer_tasks
+    tasks, caller_of = pick(corpus, plan)
+    return tasks, CallerSchedule(caller_of, gap_seconds)
 
 
 async def _run(
@@ -468,24 +686,66 @@ async def _run(
     digest, entry = corpus_hash(args.corpus, MANIFEST_FILE)
     if entry is None:
         logger.warning(f"{args.corpus} matches no entry in {MANIFEST_FILE}")
-    tasks = select_tasks(corpus, args.split, args.task_id, args.limit, args.every)
+    schedule = None
+    held_out: frozenset[str] = frozenset()
+    if args.shared_phase is not None:
+        if args.personas is None:
+            raise ValueError("--shared-phase needs --personas")
+        tasks, schedule = select_shared_phase(
+            corpus,
+            args.shared_phase,
+            args.personas,
+            len(args.caller_credentials),
+            args.caller_gap_seconds,
+        )
+        logger.warning(f"Shared test, {args.shared_phase}: {len(tasks)} tasks")
+    elif args.round is not None:
+        tasks, held_out, schedule = select_round(
+            corpus, args.round, args.every, len(args.caller_credentials), args.caller_gap_seconds
+        )
+        logger.warning(f"Round {args.round}: {len(tasks)} tasks, {len(held_out)} goals held out")
+    else:
+        tasks = select_tasks(corpus, args.split, args.task_id, args.limit, args.every)
     logger.warning(f"Running {len(tasks)} tasks x {args.repeats} repeats with {args.model}")
     model_digest = None
     if args.provider == "ollama":
         model_digest = ollama_digest(load_eval_agent().ollama_base_url(), args.model)
     num_ctx = args.num_ctx or DEFAULT_NUM_CTX[args.client]
+    token_fn = _token_fn(args, schedule)
     if args.client == "gateway":
         agent, prompt = await build_gateway_agent(
-            args.provider, args.model, args.registry_url, _token_fn(args), args.max_steps, num_ctx
+            args.provider,
+            args.model,
+            args.registry_url,
+            token_fn,
+            args.max_steps,
+            num_ctx,
+            args.num_batch,
         )
     else:
         agent = build_langgraph_agent(
-            args.provider, args.model, args.registry_url, _token_fn(args), args.max_steps, num_ctx
+            args.provider,
+            args.model,
+            args.registry_url,
+            token_fn,
+            args.max_steps,
+            num_ctx,
+            args.num_batch,
         )
         prompt = EVAL_SYSTEM_PROMPT
     results = await run_tasks(
-        tasks, agent, CallLog(args.call_log), args.repeats, args.timeout, args.pause_seconds
+        tasks,
+        agent,
+        CallLog(args.call_log),
+        args.repeats,
+        args.timeout,
+        args.pause_seconds,
+        schedule,
+        args.round,
+        held_out,
     )
+    if schedule is not None:
+        logger.info(f"Callers waited {schedule.waited_seconds:.0f}s in all to keep tasks apart")
     return build_report(
         results,
         arm=args.arm,
@@ -495,10 +755,18 @@ async def _run(
         model=args.model,
         model_digest=model_digest,
         corpus_sha256=digest,
-        split=args.split,
+        split=_split_label(args),
         repeats=args.repeats,
         system_prompt=prompt,
     )
+
+
+def _split_label(
+    args: argparse.Namespace,
+) -> str:
+    if args.shared_phase is not None:
+        return f"shared {args.shared_phase}"
+    return f"round {args.round}" if args.round is not None else args.split
 
 
 def main() -> int:

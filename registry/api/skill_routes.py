@@ -40,6 +40,7 @@ from ..auth.asset_permissions import (
 )
 from ..auth.csrf import verify_csrf_token_flexible
 from ..auth.dependencies import nginx_proxied_auth
+from ..brain.hooks import on_skill_read
 from ..core.config import settings
 from ..core.metrics import ASSET_ID_SUPPLIED_TOTAL
 from ..exceptions import (
@@ -726,11 +727,21 @@ async def get_skill_content(
     if skill.skill_md_content:
         if skill.health_status != "healthy":
             _run_in_background(service.record_skill_health(normalized_path, healthy=True))
-        return {
+        inline: dict[str, Any] = {
             "content": skill.skill_md_content,
             "source": "inline",
             "path": normalized_path,
         }
+        # Skill links (registry/brain/skills.py): off unless BRAIN_SKILL_LINKS_ENABLED.
+        inline.update(
+            await on_skill_read(
+                user_context,
+                normalized_path,
+                getattr(skill, "description", None),
+                skill.skill_md_content,
+            )
+        )
+        return inline
 
     raw_url = skill.skill_md_raw_url or skill.skill_md_url
     if not raw_url:
@@ -830,6 +841,12 @@ async def get_skill_content(
             result["resource_manifest"] = skill.resource_manifest.model_dump()
         if skill.content_integrity:
             result["drift_detected"] = skill.content_integrity.drift_detected
+        # Skill links (registry/brain/skills.py): off unless BRAIN_SKILL_LINKS_ENABLED.
+        result.update(
+            await on_skill_read(
+                user_context, normalized_path, getattr(skill, "description", None), response.text
+            )
+        )
         return result
 
     except SkillContentSSRFError as e:

@@ -64,7 +64,8 @@ class TestCannedResult:
     def test_returns_one_record_of_the_item_type_for_a_single_read(self, corpus):
         shipright = _server(corpus, "shipright")
 
-        result = canned_result(shipright, _tool(shipright, "track_shipment"), {"order_id": "A1"})
+        # get_item lists no returns, so it gets the generic record.
+        result = canned_result(shipright, _tool(shipright, "get_item"), {"order_id": "A1"})
 
         record = result["record"]
         assert record["order_id"] == "A1"
@@ -223,3 +224,47 @@ class TestApp:
                 response = await client.post("/stockroom/mcp", json=request, headers=headers)
 
         assert response.status_code in (400, 403, 421)
+
+
+class TestTypedReads:
+    """Reads with ``returns`` answer with the fields the tool promises (finding 48)."""
+
+    def test_record_carries_the_promised_fields_and_not_the_generic_ones(self, corpus):
+        server = _server(corpus, "campaignhub")
+        result = canned_result(server, _tool(server, "campaign_performance"), {"campaign_id": "c1"})
+
+        record = result["record"]
+        assert {"opens", "clicks", "unsubscribes"} <= set(record)
+        assert "owner" not in record
+        assert record["campaign_id"] == "c1"
+
+    def test_list_items_carry_the_fields_the_next_step_needs(self, corpus):
+        server = _server(corpus, "stockroom")
+        tool = _tool(server, "items_below_reorder_point")
+
+        items = canned_result(server, tool, {"warehouse": "Leeds"})["items"]
+
+        assert all({"sku", "supplier_id", "reorder_quantity"} <= set(item) for item in items)
+
+    def test_typed_reads_are_deterministic(self, corpus):
+        server = _server(corpus, "peoplehub")
+        tool = _tool(server, "get_leave_balance")
+
+        first = canned_result(server, tool, {"employee_id": "E-1"})
+        again = canned_result(server, tool, {"employee_id": "E-1"})
+
+        assert first == again
+        assert 0 <= first["record"]["holiday_days"] <= 30
+
+    def test_every_record_read_a_task_expects_lists_its_fields(self, corpus):
+        tools = {tool.id: (server, tool) for server in corpus.servers for tool in server.tools}
+        expected = {tool_id for task in corpus.tasks for tool_id in task.expected_tools}
+        bare = [
+            tool_id
+            for tool_id in expected
+            if tools[tool_id][1].read_only
+            and tools[tool_id][0].reply == "records"
+            and not tools[tool_id][1].returns
+        ]
+
+        assert bare == []

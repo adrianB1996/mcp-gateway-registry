@@ -116,14 +116,15 @@ def corpus_hash(
     """Hash the corpus file and name the manifest entry it matches, if any.
 
     Returns:
-        (sha256, "core" or the scale, or None when it matches nothing)
+        (sha256, "core", "flows", "enterprise" or the scale, or None when it matches nothing)
     """
     digest = hashlib.sha256(corpus_path.read_bytes()).hexdigest()
     if not manifest_path.exists():
         return digest, None
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("core", {}).get("sha256") == digest:
-        return digest, "core"
+    for name in ("core", "flows", "enterprise"):
+        if manifest.get(name, {}).get("sha256") == digest:
+            return digest, name
     for scale, entry in manifest.get("scales", {}).items():
         if entry.get("sha256") == digest:
             return digest, scale

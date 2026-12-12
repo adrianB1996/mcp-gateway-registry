@@ -12,6 +12,9 @@ only counts if it reached the server through the gateway. The agent's search
 queries and requested calls are kept beside it to explain failures.
 
 Tasks run one at a time, so every line a task adds to the log belongs to it.
+For the learning-curve test several callers take turns (``CallerSchedule``),
+each task records its round, and a caller waits only when its previous task
+ended too recently for the brain to tell the two apart.
 
 The agent is any async callable from task text to ``AgentRun``, so tests pass a
 fake and ``run_tasks.py`` passes the LangGraph agent from ``agents/agent.py``.
@@ -24,19 +27,40 @@ import statistics
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
 from brain_eval.corpus import Corpus, Task
 from brain_eval.metrics import task_completed
+from brain_eval.rounds import goal_unit
 
 logger = logging.getLogger(__name__)
 
 SPLITS: tuple[str, ...] = ("tuning", "hidden", "all")
 NO_GROUP: str = "none"
 DEFAULT_TIMEOUT_SECONDS: float = 300.0
+
+
+class SearchDetail(BaseModel):
+    """One registry search: what the registry added to it, and whether the agent used that."""
+
+    query: str
+    use_case: str | None = Field(
+        default=None, description="The search's use_case, when the agent set one"
+    )
+    added: list[str] = Field(
+        default_factory=list,
+        description="Tools the registry added beside the results, as server/tool "
+        "(worked_before today)",
+    )
+    added_used: bool = Field(
+        default=False, description="The agent later asked to call one of the added tools"
+    )
+    latency_seconds: float | None = Field(
+        default=None, description="From the model turn that asked for the search to its result"
+    )
 
 
 class AgentRun(BaseModel):
@@ -51,6 +75,9 @@ class AgentRun(BaseModel):
     skills_read: list[str] = Field(
         default_factory=list, description="Skills the agent fetched with get_skill_content"
     )
+    search_details: list[SearchDetail] = Field(default_factory=list)
+    prompt_tokens: int | None = Field(default=None, description="Input tokens over all turns")
+    max_prompt_tokens: int | None = Field(default=None, description="Largest single prompt")
     error: str | None = None
 
 
@@ -120,6 +147,15 @@ class TaskResult(BaseModel):
     final_answer: str
     error: str | None
     elapsed_seconds: float
+    search_details: list[SearchDetail] = Field(default_factory=list)
+    prompt_tokens: int | None = None
+    max_prompt_tokens: int | None = None
+    round: int | None = Field(default=None, description="Learning-curve round, from 1")
+    held_out: bool | None = Field(default=None, description="Goal held out until the last round")
+    unit: str | None = Field(default=None, description="Goal, plus group for a group goal")
+    caller: int | None = Field(default=None, description="Eval caller index, from 0")
+    started_at: datetime | None = Field(default=None, description="UTC, when the agent started")
+    finished_at: datetime | None = Field(default=None, description="UTC, when the agent stopped")
 
 
 class Summary(BaseModel):
@@ -203,6 +239,9 @@ def score_task(
     agent_run: AgentRun,
     run: int,
     elapsed_seconds: float,
+    round_number: int | None = None,
+    held_out: frozenset[str] = frozenset(),
+    caller: int | None = None,
 ) -> TaskResult:
     """Score one task from the calls its run added to the log.
 
@@ -212,6 +251,9 @@ def score_task(
         agent_run: The agent's own account, kept to explain the score.
         run: Repeat number.
         elapsed_seconds: Wall time of the task.
+        round_number: Learning-curve round, or None outside one.
+        held_out: Goals held out until the last round.
+        caller: Eval caller index, or None with a single caller.
 
     Returns:
         The scored result.
@@ -240,7 +282,63 @@ def score_task(
         final_answer=agent_run.final_answer,
         error=agent_run.error,
         elapsed_seconds=round(elapsed_seconds, 2),
+        search_details=agent_run.search_details,
+        prompt_tokens=agent_run.prompt_tokens,
+        max_prompt_tokens=agent_run.max_prompt_tokens,
+        round=round_number,
+        held_out=None if round_number is None else task.goal_id in held_out,
+        unit=None if round_number is None else goal_unit(task),
+        caller=caller,
     )
+
+
+class CallerSchedule:
+    """Rotate tasks between eval callers and keep each caller's tasks apart in time.
+
+    The brain joins a caller's tool calls to their search while the caller keeps
+    acting, and closes the chain after ``BRAIN_IDLE_SECONDS`` of quiet (finding
+    39). A caller's next task must start at least ``gap_seconds`` after its
+    previous one ended, so with several callers taking turns the runner rarely
+    waits. ``current`` names the caller whose token the next task uses.
+    """
+
+    def __init__(
+        self,
+        caller_of: dict[str, int],
+        gap_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._caller_of = caller_of
+        self._gap_seconds = gap_seconds
+        self._clock = clock
+        self._sleep = sleep
+        self._finished: dict[int, float] = {}
+        self.current = 0
+        self.waited_seconds = 0.0
+
+    async def start(
+        self,
+        task: Task,
+    ) -> int:
+        """Wait until the task's caller has been idle long enough; return the caller."""
+        caller = self._caller_of[goal_unit(task)]
+        last = self._finished.get(caller)
+        if last is not None:
+            wait = self._gap_seconds - (self._clock() - last)
+            if wait > 0:
+                logger.debug(f"Caller {caller} waits {wait:.1f}s before {task.id}")
+                self.waited_seconds += wait
+                await self._sleep(wait)
+        self.current = caller
+        return caller
+
+    def finish(
+        self,
+        caller: int,
+    ) -> None:
+        """Note that the caller's task just ended."""
+        self._finished[caller] = self._clock()
 
 
 async def _run_agent(
@@ -269,6 +367,9 @@ async def run_tasks(
     repeats: int = 1,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     pause_seconds: float = 0.0,
+    schedule: CallerSchedule | None = None,
+    round_number: int | None = None,
+    held_out: frozenset[str] = frozenset(),
 ) -> list[TaskResult]:
     """Run every task ``repeats`` times, one at a time, and score each run.
 
@@ -282,6 +383,10 @@ async def run_tasks(
         pause_seconds: Idle time between tasks. Real users pause between tasks
             and the brain's call matching relies on it (finding 39), so arm C's
             tuning half runs with a pause longer than BRAIN_IDLE_SECONDS.
+        schedule: Callers taking turns, for the learning-curve test; it waits
+            only as long as each caller needs, so leave pause_seconds at 0.
+        round_number: Learning-curve round recorded on each result.
+        held_out: Goals held out until the last round, recorded on each result.
 
     Returns:
         One result per task per repeat.
@@ -297,14 +402,28 @@ async def run_tasks(
         for task in tasks:
             if results and pause_seconds > 0:
                 await asyncio.sleep(pause_seconds)
+            caller = await schedule.start(task) if schedule else None
             offset = call_log.offset()
+            started_at = datetime.now(UTC)
             started = time.perf_counter()
             agent_run = await _run_agent(agent, task.text, timeout_seconds)
             elapsed = time.perf_counter() - started
-            result = score_task(task, call_log.read_since(offset), agent_run, run, elapsed)
+            finished_at = datetime.now(UTC)
+            if schedule and caller is not None:
+                schedule.finish(caller)
+            result = score_task(
+                task,
+                call_log.read_since(offset),
+                agent_run,
+                run,
+                elapsed,
+                round_number,
+                held_out,
+                caller,
+            ).model_copy(update={"started_at": started_at, "finished_at": finished_at})
             results.append(result)
             logger.info(
-                f"[{len(results)}/{total}] {task.id} run {run}: "
+                f"[{len(results)}/{total}] {task.id} run {run} caller {caller}: "
                 f"completed={result.completed:.0f} called={result.called} "
                 f"missing={result.missing} error={result.error} ({elapsed:.1f}s)"
             )

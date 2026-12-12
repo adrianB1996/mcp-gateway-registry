@@ -13,6 +13,10 @@ itself, so item difficulty cancels out. Two runs are only comparable on the
 same corpus, and whole-task runs only on the same model; the script warns when
 they differ.
 
+Learning-curve runs (``run_baseline.py --rounds``) are sliced by round, repeated
+and held-out goals apart, and get one more line: whether B's gain over A on
+repeated goals is larger in the last round than in round 1, paired by goal.
+
 Usage:
     # Did the change help? Baseline first, candidate second.
     uv run python scripts/brain_eval/compare_runs.py \\
@@ -21,6 +25,9 @@ Usage:
 
     # Retrieval reports, scored on top-1 hits instead of NDCG
     uv run python scripts/brain_eval/compare_runs.py base.json new.json --metric hit_at_1
+
+    # Whole tasks, scored on the share of each task's expected tools the agent called
+    uv run python scripts/brain_eval/compare_runs.py base.json new.json --metric needed_tools
 """
 
 import argparse
@@ -46,7 +53,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-TASK_METRICS: tuple[str, ...] = ("completed", "clean_completed")
+# needed_tools is derived from each task run: the share of its expected tools it called.
+TASK_METRICS: tuple[str, ...] = ("completed", "clean_completed", "needed_tools")
 RETRIEVAL_METRICS: tuple[str, ...] = ("ndcg", "recall", "reciprocal_rank", "hit_at_1")
 # Report file names inside an evaluations run folder; such a run is named by its folder.
 RUN_REPORT_NAMES: tuple[str, ...] = ("report.json", "retrieval.json", "tasks.json")
@@ -82,6 +90,7 @@ class Comparison(BaseModel):
     warnings: list[str]
     overall: SliceComparison
     slices: dict[str, list[SliceComparison]]
+    learning: SliceComparison | None = None
 
 
 def report_kind(
@@ -136,6 +145,19 @@ def merge_task_reports(
     return merged
 
 
+def _task_value(
+    task: dict[str, Any],
+    metric: str,
+) -> float:
+    """Score one task run: a stored field, or for needed_tools the share of expected tools called."""
+    if metric != "needed_tools":
+        return float(task[metric])
+    expected = set(task["expected_tools"])
+    if not expected:
+        return 1.0
+    return len(expected & set(task.get("called") or [])) / len(expected)
+
+
 def _task_scores(
     report: dict[str, Any],
     metric: str,
@@ -144,7 +166,15 @@ def _task_scores(
     runs: dict[str, list[float]] = defaultdict(list)
     labels: dict[str, dict[str, str]] = {}
     for task in report["tasks"]:
-        runs[task["task_id"]].append(float(task[metric]))
+        runs[task["task_id"]].append(_task_value(task, metric))
+        if task.get("round") is not None:
+            # The tuning and hidden split means nothing in a learning-curve run.
+            kind = "held-out" if task.get("held_out") else "repeated"
+            labels[task["task_id"]] = {
+                "expected tools": str(len(task["expected_tools"])),
+                "round": f"round {task['round']}, {kind}",
+            }
+            continue
         labels[task["task_id"]] = {
             "expected tools": str(len(task["expected_tools"])),
             "split": task["split"],
@@ -153,6 +183,49 @@ def _task_scores(
     return {
         task_id: (statistics.fmean(values), labels[task_id]) for task_id, values in runs.items()
     }
+
+
+def _unit_round_scores(
+    report: dict[str, Any],
+    metric: str,
+) -> dict[tuple[str, int], float]:
+    """Map (goal unit, round) to the mean score of its repeated-goal tasks over runs."""
+    runs: dict[tuple[str, int], list[float]] = defaultdict(list)
+    for task in report["tasks"]:
+        if task.get("round") is None or task.get("held_out") or not task.get("unit"):
+            continue
+        runs[(task["unit"], task["round"])].append(_task_value(task, metric))
+    return {key: statistics.fmean(values) for key, values in runs.items()}
+
+
+def learning_gain(
+    a: dict[str, Any],
+    b: dict[str, Any],
+    metric: str = "completed",
+) -> SliceComparison | None:
+    """Compare B's gain over A on repeated goals in the last round with that in round 1.
+
+    For each repeated goal unit both runs have in both rounds, the gain is B's
+    score minus A's. The comparison's "A" column is the round 1 gain, its "B"
+    column the last round's, and its difference how much the gain grew, with a
+    paired bootstrap interval. This is the first criterion of the
+    learning-curve test.
+
+    Returns:
+        The comparison, or None when the reports are not learning-curve runs.
+    """
+    scores_a, scores_b = _unit_round_scores(a, metric), _unit_round_scores(b, metric)
+    rounds = sorted({number for _, number in scores_a} & {number for _, number in scores_b})
+    if len(rounds) < 2:
+        return None
+    first, last = rounds[0], rounds[-1]
+    both = scores_a.keys() & scores_b.keys()
+    units = sorted(unit for unit, number in both if number == first and (unit, last) in both)
+    if not units:
+        return None
+    early = {unit: scores_b[(unit, first)] - scores_a[(unit, first)] for unit in units}
+    late = {unit: scores_b[(unit, last)] - scores_a[(unit, last)] for unit in units}
+    return _slice(f"gain, round {last} minus round {first}", units, early, late)
 
 
 def _retrieval_scores(
@@ -265,6 +338,7 @@ def compare(
         warnings=_warnings(kind, a, b),
         overall=_slice("all", shared, scores_a, scores_b),
         slices=slices,
+        learning=learning_gain(a, b, metric) if kind == "tasks" else None,
     )
 
 
@@ -292,6 +366,12 @@ def format_comparison(
     for dimension, items in result.slices.items():
         lines.append(f"{dimension}:")
         lines += [row(item, "  ") for item in items]
+    if result.learning is not None:
+        lines += [
+            "learning, repeated goals paired by goal (A = B's gain in the first round, "
+            "B = in the last; B wins = the gain grew):",
+            row(result.learning, "  "),
+        ]
     return "\n".join(lines)
 
 

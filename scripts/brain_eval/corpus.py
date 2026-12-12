@@ -53,6 +53,10 @@ GENERIC_TOOLS: tuple[tuple[str, str, dict[str, str]], ...] = (
 _SLUG = re.compile(r"^[a-z][a-z0-9-]*$")
 # Real servers use names such as resolve-library-id and aws___read_documentation.
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+# Kinds of field a fake read can return (finding 48); fake_servers.py fills them.
+RETURN_KINDS: frozenset[str] = frozenset(
+    {"int", "days", "number", "money", "percent", "date", "text", "email", "id", "bool", "status"}
+)
 _JSON_TYPES: frozenset[str] = frozenset(
     {"string", "integer", "number", "boolean", "array", "object"}
 )
@@ -73,6 +77,11 @@ class ToolSpec(BaseModel):
         default=None,
         description="A real server's input schema, copied verbatim; overrides params",
     )
+    returns: dict[str, str] = Field(
+        default_factory=dict,
+        description="Eval only: the fields a fake read returns, by kind, so its answer "
+        "carries what the description promises. The registry never sees them",
+    )
 
     @field_validator("name")
     @classmethod
@@ -87,6 +96,14 @@ class ToolSpec(BaseModel):
         bad = {name: kind for name, kind in value.items() if kind not in _JSON_TYPES}
         if bad:
             raise ValueError(f"unknown parameter types {bad}; use one of {sorted(_JSON_TYPES)}")
+        return value
+
+    @field_validator("returns")
+    @classmethod
+    def _check_returns(cls, value: dict[str, str]) -> dict[str, str]:
+        bad = {name: kind for name, kind in value.items() if kind not in RETURN_KINDS}
+        if bad:
+            raise ValueError(f"unknown return kinds {bad}; use one of {sorted(RETURN_KINDS)}")
         return value
 
 
@@ -170,6 +187,9 @@ class Tool(BaseModel):
     input_schema: dict
     read_only: bool
     generic: bool = False
+    returns: dict[str, str] = Field(
+        default_factory=dict, description="Eval only: fields a fake read returns, by kind"
+    )
 
 
 class Server(BaseModel):
@@ -294,6 +314,7 @@ def _build_server(
             description=tool.description,
             input_schema=tool.input_schema or _input_schema(tool.params),
             read_only=tool.read_only,
+            returns=tool.returns,
         )
         for tool in spec.tools
     ]
@@ -568,6 +589,38 @@ def build_core(
     return corpus
 
 
+def build_flows(
+    core_domains: Iterable[DomainFile],
+    flow_domains: Iterable[DomainFile],
+    seed: int = DEFAULT_SEED,
+) -> Corpus:
+    """Build the long-flow corpus: every server and skill, and only the flow goals as tasks.
+
+    The flow goals cross servers from many domains, and search should compete
+    against the whole registry, so the corpus keeps every core server and skill
+    and adds the flow files' own servers. Its tasks are only the flow goals',
+    so a learning-curve run on it measures long flows alone (finding 52).
+
+    Args:
+        core_domains: Parsed core domain files.
+        flow_domains: Parsed flow domain files.
+        seed: Recorded in the corpus.
+
+    Returns:
+        The flow corpus.
+
+    Raises:
+        CorpusError: The combined corpus is invalid, or the flow files hold no goals.
+    """
+    flow_domains = list(flow_domains)
+    names = {domain.domain for domain in flow_domains}
+    combined = build_core([*core_domains, *flow_domains], seed=seed)
+    tasks = [task for task in combined.tasks if task.domain in names]
+    if not tasks:
+        raise CorpusError("The flow files hold no goals")
+    return combined.model_copy(update={"tasks": tasks})
+
+
 # Word lists for filler servers. Their text is plausible enough to compete in
 # search, and no task or lookup ever expects a filler tool.
 _PAD_AREAS: tuple[str, ...] = (
@@ -700,6 +753,144 @@ def _padding_server(
         padding=True,
         tools=tools,
     )
+
+
+# Look-alike copies of domain servers (finding 24's open question): the same system run
+# again for a region, a business unit, or a stage of its life, with the same or nearly
+# the same tool names. Each scope says in its text that it is not the main system.
+_LOOKALIKE_SCOPES: tuple[tuple[str, str], ...] = (
+    ("emea", "the EMEA entities only"),
+    ("apac", "the APAC entities only"),
+    ("latam", "the Latin America entities only"),
+    ("na", "the North America entities only"),
+    ("uk", "the UK entity only"),
+    ("dach", "the Germany, Austria and Switzerland entities only"),
+    ("nordics", "the Nordic entities only"),
+    ("anz", "the Australia and New Zealand entities only"),
+    ("legacy", "records from before the 2024 migration, read for audits only"),
+    ("archive", "closed records kept for retention, not live work"),
+    ("sandbox", "test data for integration work, not real records"),
+    ("staging", "the pre-release copy used to test changes"),
+    ("training", "made-up records for onboarding new staff"),
+    ("retail", "the retail business unit only"),
+    ("wholesale", "the wholesale business unit only"),
+    ("contractors", "contractors and agency staff only"),
+    ("franchise", "franchise partners only"),
+    ("subsidiary", "the acquired subsidiary, until it moves to the main system"),
+    ("partner", "the partner portal, for outside partners only"),
+    ("lab", "the research lab's own copy"),
+    ("public-sector", "the public sector division only"),
+    ("healthcare", "the healthcare division only"),
+    ("pilot", "a pilot group of 50 users trying the next version"),
+    ("dr", "the disaster recovery replica, read only unless failover is declared"),
+)
+_LOOKALIKE_VERBS: dict[str, str] = {
+    "get": "fetch",
+    "list": "find",
+    "create": "add",
+    "update": "edit",
+    "search": "lookup",
+    "delete": "remove",
+    "submit": "send",
+    "run": "start",
+    "lock": "close",
+    "export": "download",
+}
+# Share of a look-alike's tools that keep the main system's exact name.
+LOOKALIKE_SAME_NAME_SHARE: float = 0.6
+# Share of the padding's tools that come from look-alike servers; the rest is filler.
+LOOKALIKE_DEFAULT_SHARE: float = 0.5
+
+
+def _lookalike_name(
+    tool_name: str,
+    rng: random.Random,
+) -> str:
+    """Keep the tool's name, or swap its verb for a synonym, or add a version suffix."""
+    if rng.random() < LOOKALIKE_SAME_NAME_SHARE:  # nosec B311 - corpus generation
+        return tool_name
+    verb, _, rest = tool_name.partition("_")
+    if rest and verb in _LOOKALIKE_VERBS:
+        return f"{_LOOKALIKE_VERBS[verb]}_{rest}"
+    return f"{tool_name}_v2"
+
+
+def _lookalike_server(
+    template: Server,
+    scope: tuple[str, str],
+    rng: random.Random,
+) -> Server:
+    """Copy a domain server as another instance of the same system, for one scope."""
+    slug, phrase = scope
+    name = f"{template.name}-{slug}"
+    tools: list[Tool] = []
+    for tool in template.tools:
+        tool_name = _lookalike_name(tool.name, rng)
+        tools.append(
+            tool.model_copy(
+                update={
+                    "id": tool_id(name, tool_name),
+                    "name": tool_name,
+                    "description": f"{tool.description} Covers {phrase}.",
+                }
+            )
+        )
+    return template.model_copy(
+        update={
+            "id": f"/{name}",
+            "name": name,
+            "title": f"{template.title} ({slug.upper() if len(slug) <= 4 else slug.title()})",
+            "description": f"Separate {template.title} instance for {phrase}. "
+            f"{template.description}",
+            "tags": [*template.tags, slug],
+            "group": None,
+            "padding": True,
+            "tools": tools,
+        }
+    )
+
+
+def pad_lookalike(
+    base: Corpus,
+    target_tools: int,
+    lookalike_share: float = LOOKALIKE_DEFAULT_SHARE,
+) -> Corpus:
+    """Return a copy of the corpus padded to ``target_tools`` with look-alikes and filler.
+
+    About ``lookalike_share`` of the added tools come from copies of the base corpus's
+    record servers, each copy named for a region, business unit or stage of life, and
+    the rest from filler servers. No task expects a look-alike or filler tool. The same
+    base, target and share always give the same corpus.
+
+    Raises:
+        CorpusError: The target is below the base corpus, or the share is not in 0 to 1.
+    """
+    if target_tools < base.tool_count():
+        raise CorpusError(
+            f"target {target_tools} tools is below the base corpus's {base.tool_count()}"
+        )
+    if not 0.0 <= lookalike_share <= 1.0:
+        raise CorpusError(f"lookalike share {lookalike_share} is not between 0 and 1")
+    rng = random.Random(f"{base.seed}-{target_tools}-lookalike-{lookalike_share}")  # nosec B311
+    templates = [s for s in base.servers if not s.padding and s.reply == "records"]
+    pairs = [(t, scope) for scope in _LOOKALIKE_SCOPES for t in templates]
+    rng.shuffle(pairs)  # nosec B311
+    servers = list(base.servers)
+    added = target_tools - base.tool_count()
+    lookalike_budget = round(added * lookalike_share)
+    total, lookalike_tools, filler_index = base.tool_count(), 0, 0
+    while total < target_tools:
+        if lookalike_tools < lookalike_budget and pairs:
+            server = _lookalike_server(*pairs.pop(), rng)
+            lookalike_tools += len(server.tools)
+        else:
+            server = _padding_server(filler_index, rng)
+            filler_index += 1
+        servers.append(server)
+        total += len(server.tools)
+    padded = base.model_copy(update={"servers": servers})
+    padded.collisions = _collision_cases(servers)
+    return padded
 
 
 def pad_corpus(

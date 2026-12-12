@@ -1,14 +1,19 @@
 """Unit tests for scripts/brain_eval/corpus.py and the committed corpus."""
 
 import json
+from pathlib import Path
 
 import pytest
 from brain_eval import build_corpus
 from brain_eval.corpus import (
+    Corpus,
     CorpusError,
     DomainFile,
     build_core,
+    build_flows,
     pad_corpus,
+    pad_lookalike,
+    validate_corpus,
 )
 
 pytestmark = pytest.mark.unit
@@ -226,18 +231,88 @@ class TestPadCorpus:
             pad_corpus(core, 1)
 
 
+class TestBuildFlows:
+    def test_keeps_every_server_and_only_the_flow_tasks(self, two_goal_domain):
+        flow = DomainFile.model_validate(
+            {
+                "domain": "flows",
+                "servers": [_server("payroll", "get_pay")],
+                "goals": [_goal("f-long", ["alpha/do_thing", "payroll/get_pay"])],
+            }
+        )
+
+        corpus = build_flows([two_goal_domain], [flow])
+
+        assert {server.name for server in corpus.servers} == {"alpha", "files", "payroll"}
+        assert {task.goal_id for task in corpus.tasks} == {"f-long"}
+
+    def test_rejects_flow_files_without_goals(self, two_goal_domain):
+        empty = DomainFile.model_validate(
+            {"domain": "flows", "servers": [_server("payroll", "get_pay")]}
+        )
+
+        with pytest.raises(CorpusError, match="no goals"):
+            build_flows([two_goal_domain], [empty])
+
+
 class TestCommittedCorpus:
     @pytest.fixture(scope="class")
     def core(self):
         return build_core(build_corpus.load_domains(build_corpus.DOMAINS_DIR))
+
+    @pytest.fixture(scope="class")
+    def flows(self):
+        return build_flows(
+            build_corpus.load_domains(build_corpus.DOMAINS_DIR),
+            build_corpus.load_domains(build_corpus.FLOWS_DIR),
+        )
 
     def test_committed_corpus_matches_the_domain_files(self, core):
         assert build_corpus.CORPUS_FILE.read_text(encoding="utf-8") == build_corpus.corpus_json(
             core
         ), "Run scripts/brain_eval/build_corpus.py and commit corpus.json"
 
-    def test_committed_manifest_matches_the_padded_corpora(self, core):
-        manifest = build_corpus.build_manifest(core, build_corpus.DEFAULT_SCALES, padded_dir=None)
+    def test_committed_flow_corpus_matches_the_flow_files(self, flows):
+        assert build_corpus.FLOWS_FILE.read_text(encoding="utf-8") == build_corpus.corpus_json(
+            flows
+        ), "Run scripts/brain_eval/build_corpus.py and commit corpus-flows.json"
+
+    def test_every_flow_task_is_long_and_crosses_servers(self, flows):
+        short = [
+            task.id
+            for task in flows.tasks
+            if len(task.expected_tools) < 4
+            or len({tool.split("/", 1)[0] for tool in task.expected_tools}) < 2
+        ]
+
+        assert short == []
+
+    def test_no_flow_task_names_the_tool_it_expects(self, flows):
+        offenders = [
+            task.id
+            for task in flows.tasks
+            for tool in task.expected_tools
+            if tool.split("/", 1)[1] in task.text.lower()
+        ]
+
+        assert offenders == []
+
+    @pytest.fixture(scope="class")
+    def enterprise(self):
+        return build_flows(
+            build_corpus.load_domains(build_corpus.DOMAINS_DIR),
+            build_corpus.load_domains(build_corpus.ENTERPRISE_DIR),
+        )
+
+    def test_committed_enterprise_corpus_matches_its_files(self, enterprise):
+        assert build_corpus.ENTERPRISE_FILE.read_text(encoding="utf-8") == build_corpus.corpus_json(
+            enterprise
+        ), "Run scripts/brain_eval/build_corpus.py and commit corpus-enterprise.json"
+
+    def test_committed_manifest_matches_the_padded_corpora(self, core, flows, enterprise):
+        manifest = build_corpus.build_manifest(
+            core, build_corpus.DEFAULT_SCALES, padded_dir=None, flows=flows, enterprise=enterprise
+        )
 
         assert json.loads(build_corpus.MANIFEST_FILE.read_text(encoding="utf-8")) == manifest
 
@@ -261,3 +336,70 @@ class TestCommittedCorpus:
 
         get_item = [case for case in padded.collisions if case.tool_name == "get_item"]
         assert min(len(case.distractors) for case in get_item) >= 49
+
+
+class TestReturns:
+    def test_returns_reach_the_tool(self):
+        server = _server("billing", "get_invoice", "refund")
+        server["tools"][0]["returns"] = {"total": "money"}
+        goals = [_goal("g-bill", ["billing/get_invoice"]), _goal("g-refund", ["billing/refund"])]
+        domain = _domain(servers=[server], goals=goals)
+
+        corpus = build_core([domain])
+
+        tool = next(t for t in corpus.servers[0].tools if not t.generic)
+        assert tool.returns == {"total": "money"}
+
+    def test_unknown_return_kind_is_refused(self):
+        server = _server("billing", "get_invoice")
+        server["tools"][0]["returns"] = {"total": "currency"}
+
+        with pytest.raises(ValueError, match="unknown return kinds"):
+            DomainFile.model_validate({"domain": "x", "servers": [server]})
+
+
+class TestPadLookalike:
+    """Look-alike padding: copies of record servers for other scopes, plus filler."""
+
+    @pytest.fixture(scope="class")
+    def enterprise(self):
+        path = (
+            Path(__file__).resolve().parents[2]
+            / "fixtures"
+            / "brain_eval"
+            / "corpus-enterprise.json"
+        )
+        return Corpus.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+    def test_reaches_the_target_with_about_half_look_alikes(self, enterprise):
+        padded = pad_lookalike(enterprise, 2000, 0.5)
+        added = padded.tool_count() - enterprise.tool_count()
+        lookalike = sum(
+            len(s.tools) for s in padded.servers if s.padding and not s.name.startswith("pad-")
+        )
+
+        assert 2000 <= padded.tool_count() < 2020
+        assert 0.45 <= lookalike / added <= 0.55
+
+    def test_copies_keep_names_say_their_scope_and_never_join_the_tasks(self, enterprise):
+        padded = pad_lookalike(enterprise, 1500, 1.0)
+        copies = [s for s in padded.servers if s.padding]
+        expected = {tool for task in padded.tasks for tool in task.expected_tools}
+        copy = copies[0]
+        template = next(s for s in enterprise.servers if copy.name.startswith(f"{s.name}-"))
+
+        assert all(not s.name.startswith("pad-") for s in copies)
+        assert "instance for" in copy.description
+        assert len(copy.tools) == len(template.tools)
+        assert {t.name for t in copy.tools} & {t.name for t in template.tools}
+        assert not expected & {t.id for s in copies for t in s.tools}
+
+    def test_is_deterministic_and_valid(self, enterprise):
+        first = pad_lookalike(enterprise, 1200)
+
+        assert first == pad_lookalike(enterprise, 1200)
+        validate_corpus(first)
+
+    def test_rejects_a_bad_share(self, enterprise):
+        with pytest.raises(CorpusError, match="between 0 and 1"):
+            pad_lookalike(enterprise, 1200, 1.5)

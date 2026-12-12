@@ -9,12 +9,15 @@ servers:
       - name: find_contract
         description: Find contracts with a counterparty, by name or contract type.
         params: {counterparty: string}
+        returns: {contract_id: id, contract_type: text, signed_on: date, status: status}
       - name: upcoming_renewals
         description: List contracts that renew or expire within a number of days.
         params: {days: integer}
+        returns: {contract_id: id, counterparty: text, account_id: id, renewal_date: date}
       - name: get_clause
         description: Get the text of a named clause, such as termination or liability, from a contract.
         params: {contract_id: string, clause: string}
+        returns: {clause_text: text}
       - name: send_for_signature
         description: Send a contract to signatories for electronic signature.
         params: {contract_id: string, signers: array}
@@ -32,9 +35,11 @@ servers:
       - name: get_policy
         description: Get the current version of a company policy.
         params: {policy_name: string}
+        returns: {version: text, effective_date: date, policy_text: text}
       - name: attestation_status
         description: Show which employees have not yet attested to a policy.
         params: {policy_name: string}
+        returns: {not_attested_count: int, not_attested: text}
       - name: send_attestation_reminder
         description: Remind employees who have not attested to a policy.
         params: {policy_name: string}
@@ -42,6 +47,7 @@ servers:
       - name: list_processors
         description: List third-party data processors and the personal data they handle.
         params: {data_category: string}
+        returns: {processor: text, data_categories: text, region: text}
       - name: log_data_request
         description: Log a data subject access or deletion request and start its deadline.
         params: {requester_email: string, request_type: string}
@@ -92,7 +98,7 @@ goals:
     phrasings:
       - Who hasn't signed off the new code of conduct yet? Send them a reminder.
       - Chase everyone missing their security policy attestation.
-      - Remind the people who haven't acknowledged the travel policy update.
+      - Tell me who hasn't acknowledged the travel policy update yet, then remind them.
   - id: legal-dsar
     summary: Handle a data deletion request
     tools: [policydesk/log_data_request, policydesk/list_processors]
@@ -100,7 +106,7 @@ goals:
     phrasings:
       - A customer, lee@example.com, wants all their data deleted. Start the process.
       - We received a GDPR access request from a former employee. Log it and find who holds their data.
-      - Someone emailed asking what personal data we keep on them. Handle it properly.
+      - jo.baker@example.com emailed asking what personal data we keep on them. Handle it properly.
       - "A user, kim@example.org, has asked us to erase everything we hold on them. Deal with it."
       - "Log a subject access request from a former customer and tell me which vendors process their data."
   - id: legal-policy-lookup

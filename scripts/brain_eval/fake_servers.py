@@ -167,6 +167,44 @@ def _record(
     }
 
 
+def _field_value(
+    kind: str,
+    field: str,
+    seed: str,
+) -> Any:
+    """A deterministic value of one kind for a field of a fake read."""
+    number = _hash_number(f"{seed}|{field}")
+    words = field.replace("_", " ")
+    values: dict[str, Any] = {
+        "int": number % 500,
+        "days": number % 31,
+        "number": round((number % 100_000) / 100, 2),
+        "money": round((number % AMOUNT_RANGE_CENTS) / 100, 2),
+        "percent": round((number % 1000) / 10, 1),
+        "date": (REFERENCE_DATE + timedelta(days=number % DATE_SPREAD_DAYS - 14)).isoformat(),
+        "text": f"{words.capitalize()} {_stable_id(seed, field)[:6]}",
+        "email": f"user{number % 50 + 1}@example.com",
+        "id": f"{field.removesuffix('_id').replace('_', '-')}-{_stable_id(seed, field)[:6]}",
+        "bool": number % 2 == 0,
+        "status": RECORD_STATUSES[number % len(RECORD_STATUSES)],
+    }
+    return values[kind]
+
+
+def _typed_record(
+    server: CorpusServer,
+    tool: CorpusTool,
+    arguments: dict[str, Any],
+    seed: str,
+) -> dict[str, Any]:
+    """A record with the fields the tool promises, or the generic record when it lists none."""
+    if not tool.returns:
+        return _record(server, arguments, seed)
+    record_id = f"{server.item_noun.replace(' ', '-')}-{_stable_id(seed)[:6]}"
+    fields = {name: _field_value(kind, name, seed) for name, kind in tool.returns.items()}
+    return {**arguments, "id": record_id, "type": server.item_noun, **fields}
+
+
 def _read_result(
     server: CorpusServer,
     tool: CorpusTool,
@@ -175,9 +213,14 @@ def _read_result(
 ) -> dict[str, Any]:
     """Return records for a read: a short list for list-shaped tools, else one."""
     if not _is_list_tool(tool):
-        record = _record(server, arguments, call_id)
+        record = _typed_record(server, tool, arguments, call_id)
+        if tool.returns:
+            return {"record": record, "summary": f"{tool.name} returned {record['id']}."}
         return {"record": record, "summary": f"{record['name']} is {record['status']}."}
-    items = [_record(server, arguments, f"{call_id}|{index}") for index in range(LIST_RESULT_SIZE)]
+    items = [
+        _typed_record(server, tool, arguments, f"{call_id}|{index}")
+        for index in range(LIST_RESULT_SIZE)
+    ]
     noun = server.item_noun
     return {
         "items": items,

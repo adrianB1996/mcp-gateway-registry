@@ -8,10 +8,12 @@ visibility rule, and it never says what it hid.
 
 import logging
 
+from ..auth.asset_permissions import user_can_discover_asset
 from ..auth.tool_filter import tool_allowed_for_user
 from ..services.server_service import server_service
+from ..services.skill_service import get_skill_service
 from ..services.tool_blocks import hide_blocked_tools
-from ..services.visibility import user_can_access_server
+from ..services.visibility import user_can_access_server, user_can_access_skill
 from .schemas import ToolRef
 
 logger = logging.getLogger(__name__)
@@ -52,3 +54,24 @@ async def visible_tools(
     if len(kept) < len(tools):
         logger.debug(f"Access: {len(tools)} remembered tools -> {len(kept)} visible")
     return kept
+
+
+async def visible_skill(
+    skill_path: str,
+    user_context: dict,
+) -> bool:
+    """True when the caller could find this skill through search today, and it is enabled."""
+    skill = await get_skill_service().get_skill(skill_path)
+    if skill is None or not skill.is_enabled:
+        return False
+    if not user_can_discover_asset("skill", skill.name, user_context):
+        return False
+    visibility = getattr(skill.visibility, "value", skill.visibility)
+    return await user_can_access_skill(
+        skill_path,
+        str(visibility),
+        skill.owner or "",
+        list(skill.allowed_groups or []),
+        user_context,
+        honor_view_all=True,
+    )

@@ -7,7 +7,8 @@ import pytest
 
 from registry.brain import access
 from registry.brain.learning import Call
-from registry.brain.schemas import SearchRecord, ToolRef
+from registry.brain.memory import use_case_terms
+from registry.brain.schemas import SearchRecord, ToolRef, UseCase
 from registry.brain.service import BrainService
 
 pytestmark = pytest.mark.unit
@@ -56,6 +57,27 @@ class TestLearnPass:
 
         assert fields["worked_before"][0]["tools"] == [{"route": "/ledger", "tool": "lock_period"}]
         assert fields["worked_before"][0]["succeeded"] == 2
+
+    async def test_returns_separate_ordered_flows_when_max_flows_is_set(self):
+        flow = [ToolRef(route="/hr", tool="list_reports"), ToolRef(route="/files", tool="share")]
+        other = [ToolRef(route="/hr", tool="book_leave")]
+        repository = AsyncMock()
+        repository.learned_records.return_value = [
+            _record(60, "s1", used=flow, outcome="succeeded"),
+            _record(30, "s2", vector=[0.8, 0.6], used=other, outcome="succeeded"),
+        ]
+        with (
+            patch("registry.brain.service.visible_tools", AsyncMock(side_effect=lambda t, u: t)),
+            patch("registry.brain.service.settings.brain_max_flows", 2),
+        ):
+            fields = await BrainService(repository).record_and_recall(
+                {"username": "alice"}, [1.0, 0.0]
+            )
+
+        assert [e["tools"] for e in fields["worked_before"]] == [
+            [{"route": "/hr", "tool": "list_reports"}, {"route": "/files", "tool": "share"}],
+            [{"route": "/hr", "tool": "book_leave"}],
+        ]
 
     async def test_drops_the_entry_when_no_remembered_tool_is_visible(self):
         used = [ToolRef(route="/ledger", tool="lock_period")]
@@ -112,3 +134,32 @@ class TestVisibleTools:
             kept = await access.visible_tools([ToolRef(route="/ledger", tool="x")], {})
 
         assert kept == []
+
+
+class TestUseCaseRecall:
+    async def test_matches_past_use_cases_and_stores_the_new_one(self):
+        refund = SearchRecord(
+            search_id="s1",
+            caller="alice",
+            created_at=NOW - timedelta(minutes=60),
+            vector=[0.0, 1.0],
+            use_case_vector=[1.0, 0.0],
+            use_case_terms=use_case_terms("refund a duplicate charge"),
+            used=[ToolRef(route="/billing", tool="refund")],
+            outcome="succeeded",
+        )
+        no_use_case = _record(
+            30, "s2", vector=[1.0, 0.0], used=[ToolRef(route="/hr", tool="x")], outcome="succeeded"
+        )
+        repository = AsyncMock()
+        repository.learned_records.return_value = [refund, no_use_case]
+        use_case = UseCase(vector=[1.0, 0.0], terms=use_case_terms("refund duplicate charge"))
+        with patch("registry.brain.service.visible_tools", AsyncMock(side_effect=lambda t, u: t)):
+            fields = await BrainService(repository).record_and_recall(
+                {"username": "alice"}, [1.0, 0.0], use_case
+            )
+
+        assert fields["worked_before"][0]["tools"] == [{"route": "/billing", "tool": "refund"}]
+        stored = repository.insert.await_args.args[0]
+        assert stored.use_case_vector == [1.0, 0.0]
+        assert stored.use_case_terms == use_case.terms

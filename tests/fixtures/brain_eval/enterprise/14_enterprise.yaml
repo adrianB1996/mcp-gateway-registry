@@ -1,0 +1,343 @@
+domain: enterprise
+# Enterprise pack for the shared-memory (Phase 3) test, not used by any filed run yet.
+# It adds the systems a mid-size company runs beside the core domains (identity,
+# procurement, expenses, security operations, facilities, reporting) and goals whose
+# right flow follows a house convention that the tool descriptions do not state
+# (contractors need an NDA and a badge; badge and desk problems go to facilities, not
+# the IT service desk). Those conventions are what colleagues' memory can teach and a
+# single user's first try cannot. personas.json says which roles do which goals.
+# Build it with the core domains, the same way as the flow files: build_flows(core, this).
+servers:
+  - name: accessgate
+    title: AccessGate Identity
+    description: Identity and access management. User accounts, group memberships, access reviews and account suspension.
+    tags: [identity, access, security, accounts]
+    item_noun: account
+    tools:
+      - name: provision_account
+        description: Create a sign-in account for a new employee or contractor, with an expiry date for contractors.
+        params: {person_id: string, account_type: string, expires_on: string}
+        read_only: false
+      - name: add_to_group
+        description: Add an account to an access group, which grants the applications and shares that group holds.
+        params: {person_id: string, group: string}
+        read_only: false
+      - name: remove_from_group
+        description: Remove an account from an access group and revoke what the group granted.
+        params: {person_id: string, group: string}
+        read_only: false
+      - name: list_user_groups
+        description: List the access groups an account belongs to, with when and by whom each was granted.
+        params: {person_id: string}
+        returns: {group: text, granted_on: date, granted_by: text}
+      - name: start_access_review
+        description: Open a quarterly access review for a manager's team and return the review id.
+        params: {manager_id: string, quarter: string}
+        returns: {review_id: id, due_date: date}
+      - name: disable_account
+        description: Suspend an account immediately so it can no longer sign in, keeping its data.
+        params: {person_id: string, reason: string}
+        read_only: false
+  - name: procurewise
+    title: ProcureWise Procurement
+    description: Procurement for services and software. Purchase requests, approvals, vendor records and department budgets.
+    tags: [procurement, purchasing, vendors, budget]
+    item_noun: purchase request
+    tools:
+      - name: create_purchase_request
+        description: Raise a purchase request for software or services against a department budget.
+        params: {department: string, vendor_id: string, amount: number, description: string}
+        read_only: false
+      - name: approve_request
+        description: Approve a pending purchase request so a purchase order can be issued to the vendor.
+        params: {request_id: string}
+        read_only: false
+      - name: list_pending_requests
+        description: List purchase requests waiting for approval, with amount, requester and age.
+        params: {department: string}
+        returns: {request_id: id, amount: money, requester: text, days_waiting: days}
+      - name: get_vendor
+        description: Get a vendor's record, including risk rating, contract status and payment terms.
+        params: {vendor_id: string}
+        returns: {vendor_name: text, risk_rating: text, contract_status: text, payment_terms: text}
+      - name: onboard_vendor
+        description: Register a new vendor with its tax details and bank verification so it can be paid.
+        params: {vendor_name: string, tax_id: string, contact_email: string}
+        read_only: false
+      - name: get_budget_remaining
+        description: Get how much of a department's budget is left this quarter, committed and uncommitted.
+        params: {department: string}
+        returns: {budget: money, committed: money, remaining: money}
+  - name: spendwise
+    title: SpendWise Expenses and Travel
+    description: Expense claims and business travel. Expense reports, travel bookings and travel policy checks.
+    tags: [expenses, travel, reimbursement]
+    item_noun: expense report
+    tools:
+      - name: submit_expense
+        description: Submit an expense claim with amount, category and receipt for reimbursement.
+        params: {employee_id: string, amount: number, category: string, receipt_url: string}
+        read_only: false
+      - name: get_expense_report
+        description: Get an expense report's lines, totals and any policy warnings.
+        params: {report_id: string}
+        returns: {employee_id: id, total: money, lines: int, policy_warnings: text}
+      - name: list_unapproved_expenses
+        description: List expense reports waiting for manager approval for longer than a number of days.
+        params: {older_than_days: number}
+        returns: {report_id: id, employee_id: id, total: money, days_waiting: days}
+      - name: flag_policy_breach
+        description: Flag an expense report as breaching travel and expense policy, with a reason, and hold payment.
+        params: {report_id: string, reason: string}
+        read_only: false
+      - name: book_travel
+        description: Book flights and a hotel for a business trip within the travel policy limits.
+        params: {employee_id: string, destination: string, depart_date: string, return_date: string}
+        read_only: false
+  - name: securewatch
+    title: SecureWatch Security Operations
+    description: Security operations centre. Threat alerts, device isolation, vulnerability findings and security cases.
+    tags: [security, alerts, vulnerabilities, incidents]
+    item_noun: security alert
+    tools:
+      - name: list_alerts
+        description: List open security alerts by severity, with the affected user and device.
+        params: {severity: string}
+        returns: {alert_id: id, severity: text, user_id: id, device_id: id}
+      - name: get_alert
+        description: Get a security alert's details, including the affected user, device and what triggered it.
+        params: {alert_id: string}
+        returns: {user_id: id, device_id: id, trigger: text, first_seen: date}
+      - name: isolate_device
+        description: Cut a device off the network except for the security tooling, to contain a threat.
+        params: {device_id: string}
+        read_only: false
+      - name: open_security_case
+        description: Open a security case for an alert so the incident is tracked through to closure.
+        params: {alert_id: string, summary: string}
+        read_only: false
+      - name: list_vulnerable_hosts
+        description: List hosts with unpatched vulnerabilities at or above a severity, with the owning team.
+        params: {severity: string}
+        returns: {host: text, cve: text, owner_team: text, days_open: days}
+  - name: facilityhub
+    title: FacilityHub Workplace
+    description: Workplace and facilities. Desk booking, building badges, meeting rooms and facilities requests such as moves and repairs.
+    tags: [facilities, workplace, badges, office]
+    item_noun: facilities request
+    tools:
+      - name: book_desk
+        description: Book a desk at an office for a person on given dates.
+        params: {person_id: string, office: string, start_date: string, end_date: string}
+        read_only: false
+      - name: issue_badge
+        description: Issue a building access badge for a person at an office, with an expiry date for visitors and contractors.
+        params: {person_id: string, office: string, expires_on: string}
+        read_only: false
+      - name: revoke_badge
+        description: Deactivate a person's building access badge at every office.
+        params: {person_id: string}
+        read_only: false
+      - name: create_facilities_request
+        description: Raise a request for the facilities team, such as a team move, furniture, repairs or a badge fault.
+        params: {office: string, category: string, details: string}
+        read_only: false
+      - name: list_meeting_rooms
+        description: List meeting rooms at an office that are free at a given time, with capacity.
+        params: {office: string, start_time: string}
+        returns: {room: text, capacity: int, has_video: text}
+  - name: insightwarehouse
+    title: Insight Warehouse
+    description: Company reporting warehouse. Saved queries over finance, sales and people data, dashboards and report exports.
+    tags: [reporting, analytics, data, dashboards]
+    item_noun: saved query
+    tools:
+      - name: list_saved_queries
+        description: List the saved queries a team owns, with what each returns.
+        params: {team: string}
+        returns: {query_id: id, title: text, owner: text}
+      - name: run_saved_query
+        description: Run a saved query with parameters and return its rows.
+        params: {query_id: string, period: string}
+        returns: {row_label: text, value: money, period: text}
+      - name: get_dashboard
+        description: Get a dashboard's current figures and the queries behind each tile.
+        params: {dashboard_id: string}
+        returns: {tile: text, value: number, query_id: id}
+      - name: export_report
+        description: Save a saved query's result as a CSV file in the warehouse's report library.
+        params: {query_id: string, period: string}
+        returns: {file_id: text, rows: int}
+skills:
+  - name: contractor-onboarding
+    description: House checklist for bringing on a contractor, which differs from an employee hire.
+    body: |
+      # Contractor onboarding
+      Contractors are not in PeopleHub. Send them an NDA first, then create an account in
+      AccessGate with an expiry date matching the contract end, add them to the project's
+      access group only, and issue a building badge that expires on the same date. Tell
+      the hiring manager when it is done.
+    tools: [contractvault/create_nda, accessgate/provision_account, accessgate/add_to_group, facilityhub/issue_badge, messenger/send_email]
+  - name: quarterly-access-review
+    description: How managers run the quarterly access review of their team's group memberships.
+    body: |
+      # Quarterly access review
+      Open the review for the manager and quarter, list each direct report's access groups,
+      remove any group the person no longer needs, and email the manager the review id and
+      what was removed. Reviews are due two weeks after they open.
+    tools: [accessgate/start_access_review, peoplehub/list_direct_reports, accessgate/list_user_groups, accessgate/remove_from_group, messenger/send_email]
+  - name: vendor-onboarding
+    description: Steps to register a new vendor, including the data protection check, before any purchase.
+    body: |
+      # Vendor onboarding
+      Register the vendor with its tax id, then check whether it will process personal data
+      against the processor list. If it will, the data processing agreement goes out for
+      signature before the first purchase request. Confirm the vendor record shows a risk
+      rating, then tell the requester.
+    tools: [procurewise/onboard_vendor, policydesk/list_processors, contractvault/send_for_signature, procurewise/get_vendor, messenger/send_email]
+  - name: software-purchase
+    description: How to buy a software subscription for a team, from budget check to access.
+    body: |
+      # Software purchase
+      Check the department has budget left this quarter, raise a purchase request against
+      the vendor, and approve it if it is within your limit. Once approved, give the team
+      access through their AccessGate group, not individual grants, and tell the requester.
+    tools: [procurewise/get_budget_remaining, procurewise/create_purchase_request, procurewise/approve_request, accessgate/add_to_group, messenger/send_email]
+  - name: phishing-response
+    description: Security runbook for a confirmed phishing compromise of a user's account and device.
+    body: |
+      # Phishing response
+      Read the alert to find the user and device. Isolate the device, suspend the account,
+      and open a security case for the alert. Post a short notice in the security channel
+      so the service desk does not re-enable the account.
+    tools: [securewatch/get_alert, securewatch/isolate_device, accessgate/disable_account, securewatch/open_security_case, messenger/post_to_channel]
+  - name: expense-policy-check
+    description: How finance checks overdue expense reports against travel and expense policy.
+    body: |
+      # Expense policy check
+      List reports waiting longer than the policy limit, read each one, look up the
+      employee's department, and flag any report with a policy warning. Email the
+      employee's manager about flagged reports.
+    tools: [spendwise/list_unapproved_expenses, spendwise/get_expense_report, peoplehub/get_employee, spendwise/flag_policy_breach, messenger/send_email]
+  - name: team-office-move
+    description: How to move a team to another floor or office, including desks and badges.
+    body: |
+      # Team office move
+      Get the team from the manager's direct reports, book each person a desk at the new
+      office, and make sure their badge works there by issuing one for that office. Raise a
+      facilities request for the furniture and post the move date in the team channel.
+    tools: [peoplehub/list_direct_reports, facilityhub/book_desk, facilityhub/issue_badge, facilityhub/create_facilities_request, messenger/post_to_channel]
+  - name: leaver-access-removal
+    description: Security's checklist for removing a leaver's access on their last day.
+    body: |
+      # Leaver access removal
+      Record which access groups the leaver held, suspend their account, deactivate their
+      badge, and get their laptop back. Email their manager confirming access is removed.
+    tools: [accessgate/list_user_groups, accessgate/disable_account, facilityhub/revoke_badge, assetvault/return_device, messenger/send_email]
+goals:
+  - id: ent-contractor-onboard
+    summary: Onboard a contractor with NDA, expiring account, project access and badge
+    tools: [contractvault/create_nda, accessgate/provision_account, accessgate/add_to_group, facilityhub/issue_badge, messenger/send_email]
+    skills: [contractor-onboarding]
+    phrasings:
+      - "Onboard contractor Sam Okafor (C-7781, sam.okafor@example.com) for the payments project until 31 March: NDA, an account in the proj-payments group, a London badge, and let his manager mia.chen@example.com know."
+      - Contractor C-7781 starts Monday on the payments project and finishes 31 March. Set him up the usual way and email mia.chen@example.com when he is ready. His email is sam.okafor@example.com and he will be in the London office.
+      - Get Sam Okafor (contractor C-7781, sam.okafor@example.com) ready to work in London on proj-payments until 31 March, then tell mia.chen@example.com.
+      - "New contractor Lina Varga (C-8102, lina.varga@example.com) joins the data-platform project until 30 June. Send her an NDA, create an AccessGate account that expires 30 June, add her to proj-data-platform, issue a London badge expiring the same day, and email omar.haddad@example.com that she is set up."
+  - id: ent-access-review
+    summary: Run a manager's quarterly access review and remove stale groups
+    tools: [accessgate/start_access_review, peoplehub/list_direct_reports, accessgate/list_user_groups, accessgate/remove_from_group, messenger/send_email]
+    skills: [quarterly-access-review]
+    phrasings:
+      - Run the Q1 access review for manager M-118, take finance-admins away from anyone on the team who still has it, and email the result to omar.haddad@example.com.
+      - "Do the quarterly access review for Omar Haddad's team (M-118, Q1): check every direct report's groups, strip finance-admins where it is left over, and send omar.haddad@example.com a summary."
+      - M-118 needs their Q1 access review done. Remove the finance-admins group from their reports and mail omar.haddad@example.com what changed.
+      - "Open the Q2 access review for manager M-305, list each of their direct reports' access groups, remove prod-admins from anyone who still has it, and email the summary to lena.ortiz@example.com."
+  - id: ent-vendor-onboard
+    summary: Register a new vendor including the data protection check
+    tools: [procurewise/onboard_vendor, policydesk/list_processors, contractvault/send_for_signature, procurewise/get_vendor, messenger/send_email]
+    skills: [vendor-onboarding]
+    phrasings:
+      - "Set up Brightlane Analytics (tax id GB-448812, contact ap@brightlane.example.com) as a vendor. They will handle customer data, so do whatever that needs, and tell nina.patel@example.com when they can be used."
+      - We want to start buying from Brightlane Analytics, tax id GB-448812, billing contact ap@brightlane.example.com. Onboard them properly given they process personal data and let nina.patel@example.com know.
+      - Register vendor Brightlane Analytics (GB-448812, ap@brightlane.example.com), which will process personal data, and email nina.patel@example.com once it is done.
+      - "Register Quillstone Data (tax id IE-771203, contact billing@quillstone.example.com) as a vendor, check it against the data processor list since it will see employee data, send its data processing agreement for signature, confirm its vendor record, and tell raj.mehta@example.com."
+  - id: ent-buy-software
+    summary: Buy a software subscription for a team and grant access through a group
+    tools: [procurewise/get_budget_remaining, procurewise/create_purchase_request, procurewise/approve_request, accessgate/add_to_group, messenger/send_email]
+    skills: [software-purchase]
+    phrasings:
+      - "Buy the data team a 12,000 GBP Figment Notebooks subscription from vendor V-2201 if there is budget, give user U-5530 access through the data-tools group, and tell ella.brook@example.com."
+      - The data department wants Figment Notebooks (vendor V-2201, 12,000 GBP a year). Check budget, raise and approve it, add U-5530 to data-tools, and email ella.brook@example.com.
+      - "If the data team can afford it, purchase Figment Notebooks from V-2201 for 12,000 GBP, then put U-5530 in the data-tools group and let ella.brook@example.com know."
+      - "Check the design department's remaining budget, raise a purchase request for 8,000 GBP of Mosaic Boards from vendor V-3307, approve it, add user U-6120 to the design-tools group, and email ana.ruiz@example.com."
+  - id: ent-phishing-triage
+    summary: Contain a phishing compromise from a security alert
+    tools: [securewatch/get_alert, securewatch/isolate_device, accessgate/disable_account, securewatch/open_security_case, messenger/post_to_channel]
+    skills: [phishing-response]
+    phrasings:
+      - Alert A-90412 is a confirmed phishing compromise. Contain it and post a note in #security-ops.
+      - "Handle security alert A-90412: the user clicked a phishing link and entered their password. Lock things down, track it, and tell #security-ops."
+      - Someone fell for a phishing email and SecureWatch raised A-90412. Do the phishing response and update the #security-ops channel.
+      - "Alert A-91188 is a confirmed phishing compromise. Read the alert, isolate the affected device, disable the user's account, open a security case for it, and post a notice in #security-ops."
+  - id: ent-patch-vulns
+    summary: Turn critical vulnerability findings into assigned tickets and a tracker
+    tools: [securewatch/list_vulnerable_hosts, servicedesk/create_ticket, servicedesk/assign_ticket, filestore/write_xlsx, messenger/send_email]
+    phrasings:
+      - List every host with a critical unpatched vulnerability, open a service desk ticket for each and assign it to the owning team, put them in a spreadsheet, and email it to ciso@example.com.
+      - "Critical vulns: make a ticket per affected host assigned to its owner team, build an Excel tracker of them, and send it to ciso@example.com."
+      - Get the critical vulnerability findings into the service desk as tickets assigned to the right teams, and email ciso@example.com a spreadsheet tracking them.
+      - "Find every host with a high-severity unpatched vulnerability, open a service desk ticket per host and assign each to its owner team, write the list to a spreadsheet, and email it to secops-lead@example.com."
+  - id: ent-expense-audit
+    summary: Check overdue expense reports against policy and flag breaches
+    tools: [spendwise/list_unapproved_expenses, spendwise/get_expense_report, peoplehub/get_employee, spendwise/flag_policy_breach, messenger/send_email]
+    skills: [expense-policy-check]
+    phrasings:
+      - Find expense reports waiting more than 30 days, flag any with policy warnings, and email the managers of the people concerned.
+      - "Do the monthly expense policy check: reports older than 30 days, flag the ones that break policy, and tell each employee's manager by email."
+      - Expense reports stuck over 30 days need checking against policy. Flag the breaches and email their managers.
+      - "List expense reports waiting more than 45 days, read each one, look up the employee, flag those with policy warnings as breaches, and email the employees' managers."
+  - id: ent-trip-booking
+    summary: Book a business trip with budget check, travel, a desk and a meeting
+    tools: [procurewise/get_budget_remaining, spendwise/book_travel, facilityhub/book_desk, messenger/schedule_meeting]
+    phrasings:
+      - "If sales still has budget this quarter, book E-3304 a trip to Dublin from 3 to 5 March, a desk in the Dublin office for those days, and a meeting with jo.keane@example.com on 4 March."
+      - E-3304 needs to visit the Dublin office 3 to 5 March. Check the sales budget, book the travel and a desk there, and set up a meeting with jo.keane@example.com on the 4th.
+      - "Arrange E-3304's Dublin trip, 3 to 5 March: confirm sales can afford it, book flights and hotel, a Dublin desk, and a 4 March meeting with jo.keane@example.com."
+      - "Check the marketing budget, then book E-4471 flights and a hotel to Berlin from 14 to 16 April, a desk in the Berlin office for those dates, and a meeting with max.weber@example.com on 15 April."
+  - id: ent-office-move
+    summary: Move a manager's team to another office with desks, badges and furniture
+    tools: [peoplehub/list_direct_reports, facilityhub/book_desk, facilityhub/issue_badge, facilityhub/create_facilities_request, messenger/post_to_channel]
+    skills: [team-office-move]
+    phrasings:
+      - Move manager M-240's team to the Manchester office from 1 April, with desks, working badges and furniture, and post the date in #team-platform.
+      - "M-240's direct reports relocate to Manchester on 1 April. Sort out their desks and badges, ask facilities for the furniture, and announce it in #team-platform."
+      - Relocate the M-240 team to Manchester starting 1 April and tell #team-platform.
+      - "Manager M-412's direct reports move to the Leeds office on 2 May. Book each a desk there, issue them Leeds badges, raise a facilities request for desks and chairs, and post the move in #team-data."
+  - id: ent-budget-report
+    summary: Build and share a quarterly budget versus actuals spreadsheet
+    tools: [insightwarehouse/run_saved_query, procurewise/get_budget_remaining, ledgerline/get_account_balance, filestore/write_xlsx, filestore/share_file]
+    skills: [generate-excel]
+    phrasings:
+      - "Make a Q1 budget versus actuals spreadsheet for marketing: run saved query Q-77 for Q1, add the remaining budget and the balance of account 6100, and share it with leo.marsh@example.com."
+      - Leo Marsh (leo.marsh@example.com) wants marketing's Q1 spend from saved query Q-77 next to its remaining budget and account 6100's balance, in an Excel file shared with him.
+      - Put marketing's Q1 actuals (query Q-77), remaining budget and account 6100 balance into a spreadsheet and give leo.marsh@example.com access.
+      - "Run saved query Q-91 for Q2, get the finance department's remaining budget and the balance of account 6200, put them in a spreadsheet, and share it with nina.patel@example.com."
+  - id: ent-leaver-access
+    summary: Remove a leaver's access, badge and laptop on their last day
+    tools: [accessgate/list_user_groups, accessgate/disable_account, facilityhub/revoke_badge, assetvault/return_device, messenger/send_email]
+    skills: [leaver-access-removal]
+    phrasings:
+      - "Today is Kim Lund's (E-6620) last day. Record her access groups, then remove all her access, her badge and her laptop, and confirm to her manager at ari.stone@example.com."
+      - E-6620 leaves today. Do the security side of the leaver process and email ari.stone@example.com when it is done.
+      - Close out leaver E-6620's access, building badge and device today and let ari.stone@example.com know.
+      - "E-7034 leaves today. List their access groups, disable their account, revoke their badge, return their laptop, and email their manager at tom.reid@example.com."
+  - id: ent-deal-desk
+    summary: Price a renewal from usage data, discount it, send it for signature and update the deal
+    tools: [dealflow/get_account, insightwarehouse/run_saved_query, quotebuilder/create_quote, quotebuilder/apply_discount, contractvault/send_for_signature, dealflow/update_opportunity_stage]
+    skills: [quote-to-close]
+    phrasings:
+      - "Prepare the renewal for account ACC-3391: pull last year's usage with saved query Q-12, quote 120 seats with a 10% discount, send it for signature to buyer@northwind.example.com, and move opportunity OPP-5521 to Negotiation."
+      - Renew ACC-3391 at 120 seats with 10% off based on their usage from query Q-12, get the order form signed by buyer@northwind.example.com, and set OPP-5521 to Negotiation.
+      - "ACC-3391 renewal: check usage (Q-12), quote 120 seats at 10% discount, send for signature to buyer@northwind.example.com, and update OPP-5521 to the Negotiation stage."
+      - "For account ACC-4410's renewal, look up the account, run saved query Q-12 for their usage, create a quote for 80 seats, apply a 15% discount, send it for signature to procurement@contoso.example.com, and move opportunity OPP-6630 to Negotiation."

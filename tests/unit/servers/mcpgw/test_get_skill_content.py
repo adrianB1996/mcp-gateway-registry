@@ -345,3 +345,24 @@ class TestGetSkillContentBinaryResource:
 
         assert result["status"] == "success"
         assert "content_type" not in result
+
+
+class TestGetSkillContentStepTools:
+    """Skill links: the registry's step_tools reach the agent with SKILL.md."""
+
+    @pytest.mark.asyncio
+    async def test_step_tools_pass_through_with_skill_md(self):
+        step_tools = {
+            "steps": [{"step": "Run a trial balance", "tool": {"route": "/l", "tool": "tb"}}]
+        }
+        result = await _call_get_skill_content(
+            "month-end-close", payload={"content": "# Close", "step_tools": step_tools}
+        )
+
+        assert result["step_tools"] == step_tools
+
+    @pytest.mark.asyncio
+    async def test_no_step_tools_key_when_the_registry_sends_none(self):
+        result = await _call_get_skill_content("month-end-close", payload={"content": "# Close"})
+
+        assert "step_tools" not in result

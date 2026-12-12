@@ -64,6 +64,21 @@ class TestCompareTasks:
         assert (result.overall.wins_b, result.overall.wins_a) == (2, 0)
         assert result.warnings == []
 
+    def test_needed_tools_scores_the_share_of_expected_tools_called(self):
+        a_task = {**_task("t1", 0, tools=4), "called": ["s/t0", "x/other"]}
+        b_task = {**_task("t1", 0, tools=4), "called": ["s/t0", "s/t1", "s/t2", "s/t2"]}
+        empty = {**_task("t2", 0, tools=0), "called": []}
+
+        result = compare(
+            _tasks_report([a_task, empty]), _tasks_report([b_task, empty]), "needed_tools"
+        )
+
+        assert (result.overall.mean_a, result.overall.mean_b) == (
+            pytest.approx(0.625),
+            pytest.approx(0.875),
+        )
+        assert (result.overall.wins_b, result.overall.wins_a) == (1, 0)
+
     def test_repeats_are_averaged_per_task(self):
         a = _tasks_report([_task("t1", 0)])
         b = _tasks_report([_task("t1", 1, run=0), _task("t1", 0, run=1)])

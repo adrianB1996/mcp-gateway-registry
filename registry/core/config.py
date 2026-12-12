@@ -468,10 +468,18 @@ class Settings(BaseSettings):
     # the eval's tuning split (finding 40): agents' own queries for one goal are
     # far less alike than the goal suggests.
     brain_min_score: float = Field(default=0.5, ge=0.0, le=1.0)
+    # Hybrid score (mean of vector cosine and TF-IDF word cosine) a past search's
+    # use case needs to count for a new search's use case. Chosen on the use-case
+    # replay's round 2 (eval finding 47).
+    brain_use_case_min_score: float = Field(default=0.3, ge=0.0, le=1.0)
     # Matching past searches a tool needs before it is returned (an inferred
     # match may be a coincidence).
     brain_inferred_min_obs: int = Field(default=1, ge=1)
     brain_max_tools: int = Field(default=8, ge=1, le=50)
+    # 0: one entry pooling every matching search's tools, most used first.
+    # N > 0: up to N entries, each one past task's tools in the order called
+    # (eval finding 54: the agent skips late steps of long flows).
+    brain_max_flows: int = Field(default=0, ge=0, le=5)
     # Past searches read per caller per search, newest first.
     brain_max_records: int = Field(default=500, ge=1)
     brain_search_retention_days: int = Field(default=90, ge=1)
@@ -488,6 +496,40 @@ class Settings(BaseSettings):
     # Comma-separated server paths whose calls are the gateway's own tools
     # (search_registry, get_skill_content), not backend tool use.
     brain_gateway_server_paths: str = "/airegistry-tools"
+    # Shared use cases (design Phase 3, experimental). On: a share pass, run after
+    # each learning pass, joins callers' successful searches that had a use case
+    # into use cases pooled across callers, and searches with a use case also
+    # return matching use cases that enough distinct callers joined.
+    brain_shared_enabled: bool = False
+    # Distinct callers a use case, and each tool in it, needs before other callers
+    # see it, so one account cannot place a tool in everyone's results.
+    brain_shared_min_users: int = Field(default=3, ge=1)
+    # A search joins its nearest use case when their use cases' hybrid score is at
+    # least this and the tools overlap (Jaccard) at least the minimum; otherwise
+    # it starts a new one. Defaults from the enterprise pack (finding 60): searches
+    # for different goals, look-alikes included, scored at most 0.41, while agents
+    # doing the same goal often used different tools, so the score does the separating.
+    brain_shared_join_score: float = Field(default=0.45, ge=0.0, le=1.0)
+    brain_shared_min_overlap: float = Field(default=0.2, ge=0.0, le=1.0)
+    # Hybrid score a shared use case needs to match a new search's use case.
+    brain_shared_min_score: float = Field(default=0.3, ge=0.0, le=1.0)
+    brain_shared_max_entries: int = Field(default=2, ge=1, le=5)
+    # Most use cases a registry process holds in memory for matching.
+    brain_shared_max_use_cases: int = Field(default=5000, ge=1)
+    # Seconds a process keeps its copy of the use cases before reading them again.
+    brain_shared_refresh_seconds: int = Field(default=60, ge=0)
+    # Skill step tools (eval finding 62, experimental). On: a SKILL.md read also
+    # returns step_tools, each step of the skill with the tool the registry's own
+    # tool search ranks first for it. Works with the brain off. With BRAIN_ENABLED,
+    # the learning pass also records the tools each caller called after reading a
+    # skill: step_tools then adds the caller's own, and with sharing on the tools
+    # enough other callers used, and worked_before entries name a skill whose
+    # steps use their tools.
+    brain_skill_links_enabled: bool = False
+    # Share of a caller's reads of a skill a tool needs to count as used with it.
+    brain_skill_links_min_share: float = Field(default=0.33, ge=0.0, le=1.0)
+    # Most steps of one skill linked to tools.
+    brain_skill_links_max_steps: int = Field(default=12, ge=1, le=50)
 
     # Debug aid: log the raw user search query. Off by default because a query is
     # free text a user typed and can contain PII. Turning it on logs the query at

@@ -17,9 +17,11 @@ servers:
       - name: get_invoice
         description: Get an invoice with its line items, totals and payment status.
         params: {invoice_id: string}
+        returns: {invoice_id: id, customer_id: id, total: money, paid: bool, due_date: date, lines: text}
       - name: list_customer_charges
         description: List the charges made to a customer over a date range.
         params: {customer_id: string, start_date: string, end_date: string}
+        returns: {payment_id: id, charged_on: date, amount: money, description: text}
       - name: void_invoice
         description: Void an unpaid invoice so the customer is no longer asked to pay it.
         params: {invoice_id: string}
@@ -27,6 +29,7 @@ servers:
       - name: list_disputes
         description: List open chargeback disputes with their deadlines.
         params: {status: string}
+        returns: {dispute_id: id, payment_id: id, amount: money, evidence_due: date}
   - name: billright
     title: Billright
     description: Billing system for subscriptions and one-off payments. Manages invoices, refunds and chargebacks.
@@ -41,9 +44,11 @@ servers:
       - name: get_invoice
         description: Fetch an invoice, its lines and whether it has been paid.
         params: {invoice_id: string}
+        returns: {invoice_id: id, customer_id: id, total: money, paid: bool, due_date: date, lines: text}
       - name: list_customer_charges
         description: List a customer's charges between two dates.
         params: {customer_id: string, start_date: string, end_date: string}
+        returns: {payment_id: id, charged_on: date, amount: money, description: text}
       - name: void_invoice
         description: Void an open invoice.
         params: {invoice_id: string}
@@ -51,6 +56,7 @@ servers:
       - name: list_disputes
         description: List chargebacks that are still open and when evidence is due.
         params: {status: string}
+        returns: {dispute_id: id, payment_id: id, amount: money, evidence_due: date}
 skills:
   - name: refund-a-customer
     description: Policy and steps for refunding a customer, including partial refunds and duplicate charges.
@@ -77,7 +83,7 @@ goals:
     phrasings:
       - Customer C-2291 was charged twice on 3 November. Refund the duplicate.
       - Refund the second charge Acme Ltd got hit with last week.
-      - A customer says we billed them twice for the same order. Sort out a refund.
+      - Customer C-4471 says we billed them twice for the same order. Sort out a refund.
   - id: bill-check-invoice
     summary: Check whether an invoice has been paid
     tools_by_group:

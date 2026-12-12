@@ -9,6 +9,7 @@ from brain_eval.corpus import CollisionCase
 from brain_eval.fake_servers import load_corpus
 from brain_eval.harness import (
     HarnessError,
+    disabled_servers,
     ladder_hits,
     load_servers,
     load_skills,
@@ -159,6 +160,21 @@ class TestLoading:
             load_skills(
                 client, corpus.skills[:1], "http://localhost/skills", SkillRegistrationRequest, None
             )
+
+
+class TestDisabledServers:
+    def test_names_only_the_servers_that_are_switched_off(self, corpus):
+        servers = corpus.servers[:3]
+        off = {f"/{servers[1].name}"}
+
+        class Partial(FakeClient):
+            def get_server(self, path):
+                return SimpleNamespace(is_enabled=path not in off)
+
+        assert disabled_servers(Partial(), servers) == [servers[1].name]
+
+    def test_empty_when_every_server_is_on(self, corpus):
+        assert disabled_servers(FakeClient(enabled=True), corpus.servers[:3]) == []
 
 
 class TestRemovePadding:

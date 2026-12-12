@@ -6,7 +6,7 @@ First of three arm C runs: Phase 1a plus personal memory (`BRAIN_ENABLED=true`, 
 
 Criteria, set before the results: a gain of about 0.1 on that slice, averaged over three runs per arm, with an interval that excludes zero; no loss on unseen-goal tasks or in clean completion.
 
-This run alone, against docs-text-arm-b: +0.089 on the slice (6 tasks won, 1 lost, interval +0.000 to +0.179), no change on unseen goals. One run per arm cannot settle it; see the three-run comparison. The retrieval step repeats arm B's, as expected: the brain does not change ranking.
+This run alone, against docs-text-arm-b: +0.089 on the slice (6 tasks won, 1 lost, interval +0.000 to +0.179), no change on unseen goals. One run per arm cannot settle it; the [three-run comparison](../2026-12-04-brain-arm-c-3/run.md#three-run-comparison) gives +0.030 on the slice, short of the bar ([finding 42](../../../../eval_docs/knowledge-graph-search/findings-log.md#42-personal-memory-helps-three-tool-tasks-it-has-seen-but-misses-phase-2s-bar)). The retrieval step repeats arm B's, as expected: the brain does not change ranking.
 
 ## Setup
 

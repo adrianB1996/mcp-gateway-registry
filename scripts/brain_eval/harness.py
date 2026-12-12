@@ -180,6 +180,19 @@ def load_servers(
     return count
 
 
+def disabled_servers(
+    client: RegistryClientLike,
+    servers: Iterable[CorpusServer],
+) -> list[str]:
+    """Return the names of corpus servers the registry holds switched off.
+
+    Search hides disabled servers, so a run on a registry with any of them
+    cannot reach their tools and scores as if the agent failed. Runs that skip
+    loading check this first.
+    """
+    return [s.name for s in servers if not client.get_server(f"/{s.name}").is_enabled]
+
+
 def remove_padding_servers(
     client: RegistryClientLike,
     servers: Iterable[CorpusServer],

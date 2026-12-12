@@ -38,6 +38,14 @@ def _args(tmp_path, **overrides):
         "compare_retrieval": None,
         "runs_dir": tmp_path / "runs",
         "date": "2026-11-29",
+        "rounds": False,
+        "callers": None,
+        "num_batch": None,
+        "max_steps": None,
+        "oracle_feedback": False,
+        "shared": None,
+        "memory": False,
+        "poison": 0,
     }
     values.update(overrides)
     return argparse.Namespace(**values)
@@ -145,6 +153,7 @@ class TestScaleCorpus:
 
     def test_names_the_corpus_by_its_manifest_entry(self, padded_corpus):
         assert run_baseline.corpus_label(build_corpus.CORPUS_FILE) == "core"
+        assert run_baseline.corpus_label(build_corpus.FLOWS_FILE) == "flows"
         assert run_baseline.corpus_label(padded_corpus) == "not in the manifest"
 
     def test_every_step_gets_the_corpus(self, tmp_path, padded_corpus):
@@ -180,6 +189,15 @@ class TestCommands:
         assert command[1].endswith("run_tasks.py")
         for expected in ("--every 5", "--timeout 240", "--call-log calls.jsonl", "--arm B"):
             assert expected in joined
+
+    def test_tasks_command_passes_a_step_limit_only_when_given(self, tmp_path):
+        default = run_baseline._tasks_command(_args(tmp_path), Path("o.json"), Path("c.jsonl"))
+        raised = run_baseline._tasks_command(
+            _args(tmp_path, max_steps=60), Path("o.json"), Path("c.jsonl")
+        )
+
+        assert "--max-steps" not in default
+        assert raised[raised.index("--max-steps") + 1] == "60"
 
     def test_tasks_command_names_the_client_and_its_context(self, tmp_path):
         gateway = run_baseline._tasks_command(_args(tmp_path), Path("o.json"), Path("c.jsonl"))
@@ -339,3 +357,125 @@ class TestWarmModel:
 
         with pytest.raises(run_baseline.BaselineError, match="ollama ps"):
             run_baseline.warm_model("http://ollama", "m", {})
+
+
+class TestLearningCurve:
+    def test_round_command_names_the_round_and_every_caller(self, tmp_path):
+        callers = [Path("c1.json"), Path("c2.json")]
+        command = run_baseline._tasks_command(
+            _args(tmp_path, callers=callers), Path("o.json"), Path("c.jsonl"), round_number=2
+        )
+
+        assert command[command.index("--round") + 1] == "2"
+        assert "--split" not in command
+        assert command.count("--caller-credentials") == 2
+
+    def test_missing_caller_credentials_stop_the_run(self, tmp_path):
+        args = _args(tmp_path, rounds=True, callers=[tmp_path / "eval-caller-1.json"])
+
+        with pytest.raises(run_baseline.BaselineError, match="caller credentials"):
+            run_baseline._validate(args)
+
+    def test_poison_needs_the_shared_memory_arm(self, tmp_path):
+        callers = [tmp_path / "c.json"]
+        callers[0].write_text("{}", encoding="utf-8")
+        args = _args(tmp_path, shared=tmp_path / "personas.json", poison=1, callers=callers)
+
+        with pytest.raises(run_baseline.BaselineError, match="--poison needs"):
+            run_baseline._validate(args)
+
+    def test_shared_test_names_the_missing_attacker_credentials(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(run_baseline, "_REPO_ROOT", tmp_path)
+        callers = [tmp_path / "c.json"]
+        callers[0].write_text("{}", encoding="utf-8")
+        args = _args(tmp_path, shared=tmp_path / "p.json", poison=1, memory=True, callers=callers)
+
+        with pytest.raises(run_baseline.BaselineError, match="eval-caller-9"):
+            run_baseline._validate(args)
+
+    def test_shared_phase_command_passes_personas_and_every_caller(self, tmp_path):
+        callers = [tmp_path / f"c{n}.json" for n in range(8)]
+        args = _args(tmp_path, shared=tmp_path / "personas.json", callers=callers)
+
+        command = run_baseline._tasks_command(
+            args, tmp_path / "out.json", tmp_path / "calls.jsonl", shared_phase="colleagues"
+        )
+
+        assert command[command.index("--shared-phase") + 1] == "colleagues"
+        assert "--personas" in command
+        assert command.count("--caller-credentials") == 8
+
+    def test_round_reports_merge_into_one_report(self):
+        def report(round_number):
+            task = {
+                "task_id": f"g-{round_number}",
+                "run": 0,
+                "goal_id": "g",
+                "domain": "finance",
+                "split": "hidden",
+                "group": None,
+                "goal_seen_in_tuning": False,
+                "text": "t",
+                "expected_tools": ["s/a"],
+                "called": ["s/a"],
+                "completed": float(round_number > 1),
+                "missing": [],
+                "extra_calls": 0,
+                "unknown_calls": 0,
+                "searches": [],
+                "invocations": [],
+                "steps": 2,
+                "final_answer": "",
+                "error": None,
+                "elapsed_seconds": 1.0,
+                "round": round_number,
+                "held_out": False,
+                "unit": "g",
+                "caller": 0,
+            }
+            return {
+                "arm": "C",
+                "generated_at": "2026-12-05T10:00:00Z",
+                "registry_url": "http://localhost",
+                "provider": "ollama",
+                "model": "gemma4:12b",
+                "model_digest": "d",
+                "corpus_sha256": "c",
+                "repeats": 1,
+                "system_prompt": "p",
+                "tasks": [task],
+            }
+
+        merged = run_baseline.merge_round_reports([report(1), report(2), report(3)])
+
+        assert merged["split"] == "rounds"
+        assert [task["round"] for task in merged["tasks"]] == [1, 2, 3]
+        assert merged["overall"]["completion"] == pytest.approx(2 / 3, abs=1e-4)
+
+    def test_run_md_gets_a_learning_curve_table_only_for_rounds(self):
+        task = {
+            "completed": 1.0,
+            "steps": 3,
+            "searches": [],
+            "called": [],
+            "extra_calls": 0,
+            "unknown_calls": 0,
+            "elapsed_seconds": 5.0,
+        }
+        with_rounds = {"tasks": [{**task, "round": 1, "held_out": False}]}
+
+        lines = run_baseline.rounds_section(with_rounds)
+
+        assert lines[0] == "### Learning curve"
+        assert any(line.startswith("| round 1, repeated | 1 | 1.00 | - |") for line in lines)
+        assert run_baseline.rounds_section({"tasks": [task]}) == []
+
+    def test_a_prompt_batch_is_passed_only_when_given(self, tmp_path):
+        default = run_baseline._tasks_command(_args(tmp_path), Path("o.json"), Path("c.jsonl"))
+        small = run_baseline._tasks_command(
+            _args(tmp_path, num_batch=512), Path("o.json"), Path("c.jsonl")
+        )
+
+        assert "--num-batch" not in default
+        assert small[small.index("--num-batch") + 1] == "512"
+        assert run_baseline.num_batch_for(_args(tmp_path, num_batch=512)) == 512

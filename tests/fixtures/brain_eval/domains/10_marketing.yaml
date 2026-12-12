@@ -17,6 +17,7 @@ servers:
       - name: campaign_performance
         description: Report opens, clicks and unsubscribes for a sent campaign.
         params: {campaign_id: string}
+        returns: {sent: int, opens: int, clicks: int, unsubscribes: int, open_rate: percent, click_rate: percent}
       - name: pause_campaign
         description: Pause a scheduled or sending campaign.
         params: {campaign_id: string}
@@ -37,12 +38,14 @@ servers:
       - name: segment_size
         description: Count how many contacts are in a segment right now.
         params: {segment_id: string}
+        returns: {contact_count: int}
       - name: list_segments
         description: List saved audience segments with their sizes.
         params: {owner: string}
       - name: export_segment
         description: Export a segment's contacts to a CSV file.
         params: {segment_id: string}
+        returns: {file_url: text, contact_count: int}
       - name: suppress_contacts
         description: Add contacts to the suppression list so they get no marketing email.
         params: {emails: array}
@@ -98,7 +101,7 @@ goals:
     tools: [audiencelab/suppress_contacts]
     phrasings:
       - Make sure we never send marketing email to ceo@initech.example again.
-      - Add these three addresses to the do-not-mail list.
+      - Add ana@contoso.example, raj@contoso.example and mei@contoso.example to the do-not-mail list.
       - A customer complained about our emails. Suppress pat@example.com.
   - id: mkt-export
     summary: Export a segment

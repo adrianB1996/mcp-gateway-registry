@@ -136,11 +136,14 @@ async def _call_search_registry(
     capture=None,
     include_discovery_receipt=False,
     metadata_fields=None,
+    use_case=None,
 ):
     """Helper to call search_registry with mocked HTTP client and token."""
     kwargs = {}
     if metadata_fields is not None:
         kwargs["metadata_fields"] = metadata_fields
+    if use_case is not None:
+        kwargs["use_case"] = use_case
     return await _call_with_mocked_registry(
         search_registry,
         mock_response,
@@ -1005,3 +1008,40 @@ async def test_receipt_ranking_tolerates_a_missing_score():
     receipt = result["discovery_receipt"]
     assert receipt["exposed_results"][0]["name"] == "scored"
     assert receipt["withheld"]["top_withheld"][0]["name"] == "unscored"
+
+
+# ---------------------------------------------------------------------------
+# search_registry forwards the agent's use_case for personal memory
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_search_registry_omits_a_missing_or_blank_use_case():
+    capture = {}
+    mock_resp = _make_mock_response(servers=[])
+
+    await _call_search_registry(mock_resp, query="refund", use_case="  ", capture=capture)
+
+    assert "use_case" not in capture["json"]
+
+
+@pytest.mark.asyncio
+async def test_search_registry_forwards_the_use_case_trimmed():
+    capture = {}
+    mock_resp = _make_mock_response(servers=[])
+
+    await _call_search_registry(
+        mock_resp, query="refund", use_case=" Refund order 1182 ", capture=capture
+    )
+
+    assert capture["json"]["use_case"] == "Refund order 1182"
+
+
+@pytest.mark.asyncio
+async def test_search_registry_cuts_a_long_use_case_instead_of_failing():
+    capture = {}
+    mock_resp = _make_mock_response(servers=[])
+
+    await _call_search_registry(mock_resp, query="refund", use_case="x" * 900, capture=capture)
+
+    assert len(capture["json"]["use_case"]) == 500

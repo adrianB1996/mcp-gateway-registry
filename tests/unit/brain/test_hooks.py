@@ -112,3 +112,26 @@ class TestLearningTimer:
             await service.stop()
 
         assert service._learn_task is None
+
+
+class TestOnSearchUseCase:
+    async def test_passes_the_use_case_vector_and_hashed_terms(self, brain_on):
+        service = AsyncMock()
+        service.record_and_recall.return_value = {"search_id": "srch_1", "worked_before": []}
+        repo = _Repo()
+        with patch.object(hooks, "get_brain_service", return_value=service):
+            await hooks.on_search({"username": "alice"}, "q", repo, "Refund order 1182")
+
+        use_case = service.record_and_recall.await_args.args[2]
+        assert use_case.vector == [1.0, 0.0]
+        assert len(use_case.terms) == 3
+        assert repo.embed_query.await_count == 2
+
+    async def test_a_blank_use_case_is_left_out(self, brain_on):
+        service = AsyncMock()
+        repo = _Repo()
+        with patch.object(hooks, "get_brain_service", return_value=service):
+            await hooks.on_search({"username": "alice"}, "q", repo, "  ")
+
+        assert service.record_and_recall.await_args.args[2] is None
+        assert repo.embed_query.await_count == 1

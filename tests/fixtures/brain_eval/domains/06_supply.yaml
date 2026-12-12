@@ -9,9 +9,11 @@ servers:
       - name: get_stock_level
         description: Get on-hand and reserved quantity of a SKU at each warehouse.
         params: {sku: string}
+        returns: {warehouse: text, on_hand: int, reserved: int}
       - name: items_below_reorder_point
         description: List SKUs whose stock has fallen below their reorder point.
         params: {warehouse: string}
+        returns: {sku: id, on_hand: int, reorder_point: int, supplier_id: id, reorder_quantity: int}
       - name: create_purchase_order
         description: Raise a purchase order to a supplier for a SKU and quantity.
         params: {supplier_id: string, sku: string, quantity: integer}
@@ -37,9 +39,11 @@ servers:
       - name: track_shipment
         description: Get the latest tracking events and estimated delivery date for a shipment.
         params: {tracking_number: string}
+        returns: {last_event: text, estimated_delivery: date, delivered: bool}
       - name: get_shipping_rates
         description: Compare carrier rates for a parcel's weight, size and destination.
         params: {weight_kg: number, destination_postcode: string}
+        returns: {cheapest_carrier: text, cheapest_rate: money, fastest_carrier: text, fastest_rate: money}
       - name: cancel_shipment
         description: Cancel a shipment that has not been collected by the carrier yet.
         params: {shipment_id: string}
@@ -47,6 +51,7 @@ servers:
       - name: late_deliveries
         description: List shipments that missed their estimated delivery date.
         params: {days: integer}
+        returns: {shipment_id: id, tracking_number: text, promised_on: date, customer_email: email}
 skills:
   - name: restock-low-inventory
     description: How the operations team restocks items that run low, by transfer or by purchase order.

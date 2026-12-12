@@ -1,5 +1,6 @@
 """Unit tests for registry/brain/repository.py against an in-memory stand-in collection."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -7,7 +8,14 @@ import pytest
 
 from registry.brain import repository as repo_module
 from registry.brain.repository import BrainRepository
-from registry.brain.schemas import SearchRecord, ToolRef
+from registry.brain.schemas import (
+    SearchRecord,
+    SharedUseCase,
+    SkillLinks,
+    SkillRead,
+    SkillStep,
+    ToolRef,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -53,6 +61,10 @@ def _matches(doc, query):
                 return False
             if "$lte" in condition and value > condition["$lte"]:
                 return False
+            if "$ne" in condition and value == condition["$ne"]:
+                return False
+            if "$regex" in condition and not re.search(condition["$regex"], str(value or "")):
+                return False
         elif value != condition:
             return False
     return True
@@ -82,9 +94,27 @@ class _Collection:
 
     async def bulk_write(self, updates, ordered=True):
         for update in updates:
-            for doc in self.docs:
-                if _matches(doc, update._filter):
-                    doc.update(update._doc["$set"])
+            found = [doc for doc in self.docs if _matches(doc, update._filter)]
+            for doc in found:
+                doc.update(update._doc["$set"])
+            if not found and update._upsert:
+                self.docs.append(dict(update._doc["$set"]))
+
+    async def update_one(self, query, change, upsert=False):
+        found = [doc for doc in self.docs if _matches(doc, query)]
+        if found:
+            found[0].update(change["$set"])
+        elif upsert:
+            self.docs.append(dict(change["$set"]))
+
+    async def find_one(self, query, projection=None):
+        found = [doc for doc in self.docs if _matches(doc, query)]
+        return dict(found[0]) if found else None
+
+    async def update_many(self, query, change):
+        for doc in self.docs:
+            if _matches(doc, query):
+                doc.update(change["$set"])
 
     async def delete_many(self, query):
         kept = [doc for doc in self.docs if not _matches(doc, query)]
@@ -98,8 +128,14 @@ class _Collection:
 
 @pytest.fixture
 def collections():
-    searches, audit = _Collection(), _Collection()
-    database = {"brain_searches_default": searches, "audit_events_default": audit}
+    searches, audit, use_cases = _Collection(), _Collection(), _Collection()
+    database = {
+        "brain_searches_default": searches,
+        "audit_events_default": audit,
+        "brain_use_cases_default": use_cases,
+        "brain_skill_links_default": _Collection(),
+        "brain_skill_reads_default": _Collection(),
+    }
 
     async def _client():
         return database
@@ -156,6 +192,63 @@ class TestSearches:
         ] == ["s2"]
 
 
+class TestSharing:
+    async def test_lists_only_unshared_successful_searches_with_a_use_case(self, collections):
+        repository = BrainRepository()
+        with_use_case = _record(0, "s1", outcome="succeeded").model_copy(
+            update={"use_case_vector": [1.0]}
+        )
+        await repository.insert(with_use_case)
+        await repository.insert(_record(1, "s2", outcome="succeeded"))
+        await repository.insert(
+            _record(2, "s3", outcome="unused").model_copy(update={"use_case_vector": [1.0]})
+        )
+
+        first = await repository.records_to_share(limit=10)
+        await repository.mark_shared(["s1"], START.replace(tzinfo=UTC))
+        second = await repository.records_to_share(limit=10)
+
+        assert [r.search_id for r in first] == ["s1"]
+        assert second == []
+
+    async def test_saves_and_reloads_use_cases_by_id(self, collections):
+        repository = BrainRepository()
+        when = START.replace(tzinfo=UTC)
+        use_case = SharedUseCase(
+            use_case_id="uc_1",
+            vector=[1.0],
+            users=["h1"],
+            records=1,
+            created_at=when,
+            updated_at=when,
+        )
+
+        await repository.save_use_cases([use_case])
+        await repository.save_use_cases([use_case.model_copy(update={"records": 2})])
+        loaded = await repository.load_use_cases(limit=10)
+
+        assert [(uc.use_case_id, uc.records) for uc in loaded] == [("uc_1", 2)]
+        assert loaded[0].updated_at.tzinfo is not None
+
+    async def test_deleting_use_cases_marks_searches_unshared(self, collections):
+        repository = BrainRepository()
+        when = START.replace(tzinfo=UTC)
+        await repository.insert(
+            _record(0, "s1", outcome="succeeded").model_copy(
+                update={"use_case_vector": [1.0], "shared_at": when}
+            )
+        )
+        await repository.save_use_cases(
+            [SharedUseCase(use_case_id="uc_1", vector=[1.0], created_at=when, updated_at=when)]
+        )
+
+        deleted = await repository.delete_use_cases()
+
+        assert deleted == 1
+        assert await repository.load_use_cases(limit=10) == []
+        assert [r.search_id for r in await repository.records_to_share(limit=10)] == ["s1"]
+
+
 class TestAuditCalls:
     async def test_reads_the_caller_s_tool_calls_and_drops_gateway_tools(self, collections):
         _, audit = collections
@@ -184,3 +277,79 @@ class TestAuditCalls:
         )
 
         assert [(c.tool.route, c.tool.tool) for c in calls] == [("/ledger", "lock_period")]
+
+
+@pytest.fixture
+def database():
+    database = {
+        name: _Collection()
+        for name in (
+            "brain_searches_default",
+            "audit_events_default",
+            "brain_use_cases_default",
+            "brain_skill_links_default",
+            "brain_skill_reads_default",
+        )
+    }
+
+    async def _client():
+        return database
+
+    with (
+        patch.object(repo_module, "get_documentdb_client", _client),
+        patch.object(repo_module, "get_collection_name", lambda base: f"{base}_default"),
+    ):
+        yield database
+
+
+class TestSkillLinks:
+    async def test_links_are_replaced_by_skill_path(self, database):
+        repository = BrainRepository()
+        first = SkillLinks(
+            skill_path="/skills/a",
+            content_hash="old",
+            steps=[SkillStep(step="Run a trial balance", tool=ToolRef(route="/l", tool="tb"))],
+            created_at=START,
+        )
+
+        await repository.save_skill_links(first)
+        await repository.save_skill_links(first.model_copy(update={"content_hash": "new"}))
+
+        assert (await repository.skill_links("/skills/a")).content_hash == "new"
+        assert len(database["brain_skill_links_default"].docs) == 1
+
+    async def test_skill_reads_count_once_and_go_with_the_caller_s_history(self, database):
+        repository = BrainRepository()
+        read = SkillRead(
+            request_id="q1", caller="alice", skill_path="/skills/a", read_at=START, tools=[]
+        )
+
+        await repository.save_skill_reads([read, read])
+        assert [r.request_id for r in await repository.skill_reads("/skills/a", 10)] == ["q1"]
+
+        await repository.delete_caller("alice")
+        assert await repository.skill_reads("/skills/a", 10) == []
+
+    async def test_audit_skill_reads_takes_the_caller_s_skill_md_reads_only(self, database):
+        def _doc(request_id, path, user="alice", status=200):
+            return {
+                "log_type": "registry_api_access",
+                "request_id": request_id,
+                "timestamp": START,
+                "identity": {"username": user},
+                "request": {"method": "GET", "path": path, "query_params": {}},
+                "response": {"status_code": status},
+            }
+
+        database["audit_events_default"].docs += [
+            _doc("q1", "/api/skills/month-end-close/content"),
+            _doc("q2", "/api/skills/month-end-close/content", user="bob"),
+            _doc("q3", "/api/skills/month-end-close/content", status=404),
+            _doc("q4", "/api/skills/month-end-close/tools"),
+        ]
+
+        reads = await BrainRepository().audit_skill_reads(
+            "alice", START - timedelta(minutes=1), START + timedelta(minutes=1)
+        )
+
+        assert [(r.request_id, r.skill_path) for r in reads] == [("q1", "/skills/month-end-close")]

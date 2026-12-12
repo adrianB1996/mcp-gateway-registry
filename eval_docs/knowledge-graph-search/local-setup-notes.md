@@ -17,7 +17,7 @@ Why: the fake MCP servers run on the host, and `host.docker.internal` resolves t
 
 | Problem | Symptom | Fix |
 |---|---|---|
-| `scripts/prepare-log-dirs.sh` needs `sudo` | `build_and_run.sh` stops at "Failed to prepare host log directory" | Create `/var/log/containers/ai-registry` inside Docker's VM, owned by 1000:1000; the README has the command. A local copy of the script with that step skipped, `build_and_run.local.sh`, is excluded through `.git/info/exclude` |
+| `scripts/prepare-log-dirs.sh` needs `sudo` | `build_and_run.sh` stops at "Failed to prepare host log directory" | Create `/var/log/containers/ai-registry` inside Docker's VM, owned by 1000:1000; the README has the command. A local copy of the script with that step skipped, `build_and_run.local.sh`, is excluded through `.git/info/exclude`. Docker's VM recreates the folder owned by root after the computer restarts: nginx then cannot open its access log, rejects every config, and the registry's port 80 returns nothing. Rerun the README's command and restart the registry |
 | The VM drops that directory when Docker Desktop restarts | `http://localhost/health` stops answering; nginx rejects its config because it cannot open its log | Recreate the directory and restart `registry`, `auth-server` and `mcpgw-server` |
 | `python3` in Git Bash is the Microsoft Store stub | `build_and_run.sh` cannot generate secrets | Pre-fill `SECRET_KEY`, `AUTH_SERVER_NGINX_MARKER_SECRET`, `DOCUMENTDB_PASSWORD`, `METRICS_KEY_PEPPER` and `OPENBAO_TOKEN` in `.env` |
 | `jq` missing | The Keycloak setup scripts fail | `winget install jqlang.jq` |

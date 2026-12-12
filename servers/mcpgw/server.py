@@ -85,6 +85,9 @@ _DEFAULT_MCPGW_ALLOWED_HOSTS = "mcpgw-server"
 MCPGW_HTTP_ALLOWED_HOSTS = os.getenv("MCPGW_HTTP_ALLOWED_HOSTS", _DEFAULT_MCPGW_ALLOWED_HOSTS)
 
 MAX_QUERY_LENGTH: int = 500
+# A longer use_case is cut, not rejected: it only feeds personal memory, so it
+# must never fail the search it rides on.
+MAX_USE_CASE_LENGTH: int = 500
 # Cap on how much of a rejected, caller-supplied value a log line echoes.
 MAX_LOGGED_INPUT_LEN: int = 200
 MIN_TOP_N: int = 1
@@ -434,6 +437,18 @@ def _validate_query(query: str) -> str:
         raise ValueError(f"Query exceeds maximum length of {MAX_QUERY_LENGTH} characters")
 
     return query.strip()
+
+
+def _clean_use_case(
+    use_case: str | None,
+) -> str | None:
+    """The use case trimmed and cut to MAX_USE_CASE_LENGTH, or None when blank."""
+    text = (use_case or "").strip()
+    if not text:
+        return None
+    if len(text) > MAX_USE_CASE_LENGTH:
+        logger.info(f"search_registry use_case cut to {MAX_USE_CASE_LENGTH} characters")
+    return text[:MAX_USE_CASE_LENGTH]
 
 
 def _names_metadata_keys(
@@ -927,6 +942,12 @@ async def get_skill_content(
     have companion resources (reference docs, scripts, configs) listed in
     the manifest that you can fetch with the resource_path parameter.
 
+    When the registry links skills to tools, a SKILL.md read also returns
+    step_tools: each step of the skill with the tool (route and tool name)
+    that does it, and tools you (you_used) or several other people
+    (others_used) called after reading this skill. Do each step with its
+    tool, and do not stop before the last step the user's request needs.
+
     Text companion resources, including text assets such as templates and
     schemas, return their text in content. Binary assets (for example images
     or fonts) return metadata by default. Set include_binary=True to also
@@ -1039,6 +1060,9 @@ async def get_skill_content(
             manifest = data.get("resource_manifest")
             if manifest:
                 result["resources"] = manifest
+            # Skill links: the registry adds these only when BRAIN_SKILL_LINKS_ENABLED.
+            if data.get("step_tools"):
+                result["step_tools"] = data["step_tools"]
         return result
 
     except httpx.HTTPStatusError as e:
@@ -1142,6 +1166,7 @@ async def get_custom_entity(
 @track_tool()
 async def search_registry(
     query: str,
+    use_case: str | None = None,
     max_results: int = 10,
     include_discovery_receipt: bool = False,
     metadata_fields: str | None = None,
@@ -1151,6 +1176,14 @@ async def search_registry(
     Discover AI assets (MCP servers, tools, agents, skills, and any custom
     catalog types this registry defines) by describing what you need. Use this
     as your first step when you need a capability you don't currently have.
+
+    IMPORTANT: set use_case on every search, unless the user asked for a
+    specific tool by name. use_case is one sentence saying what the user is
+    trying to get done: the whole task, not the tool you want next (for
+    example "Refund a customer who was charged twice for order 1182"). Keep it
+    the same for every search you make for that task. It does not change the
+    results; it lets the registry return worked_before, the tools that
+    finished this kind of task for you before.
 
     Results include connection details so you can use the discovered assets:
     - Servers: have an endpoint_url field you can connect to directly as an
@@ -1169,9 +1202,16 @@ async def search_registry(
       visibility; pass its path to get_custom_entity to fetch the full record,
       including the attributes its type defines.
     - worked_before: present only when the registry's personal memory is on.
-      Tools you called before after searches like this one, each with its
-      route (server path) and tool name, and how many of those searches led to
-      them. It holds only your own history, and only tools you can still use.
+      Tools you called before after searches like this one (or, when you set
+      use_case, for use cases like this one), each with its route (server
+      path) and tool name, and how many of those searches led to them. If
+      it is the same kind of task, check each listed tool against the user's
+      request, use the ones the request needs, and do not stop before the
+      last step the request asks for. An entry with scope "you" is your own
+      history; one with scope "shared" lists tools that several other people
+      in your organisation used for this kind of task. It holds only tools
+      you can still use. An entry may name a skill whose steps use these
+      tools; get_skill_content returns those steps, each with its tool.
 
     When you find a useful MCP server, you can use its tools in one of two ways:
     - Keep it (recommended): add the endpoint_url to your MCP client, which
@@ -1197,6 +1237,9 @@ async def search_registry(
 
     Args:
         query: What capability or tool you are looking for (natural language)
+        use_case: Strongly recommended. One sentence on what the user is trying
+            to get done, the task rather than the tool. Leave it out only when
+            the user asked for a specific tool by name.
         max_results: Number of results to return (default: 10, max: 50)
         include_discovery_receipt: Include compact eval metadata about exposed and withheld results
         metadata_fields: Comma-separated metadata keys to return on each result,
@@ -1245,6 +1288,9 @@ async def search_registry(
         # metadata an asset carries is up to whoever registered it.
         if _names_metadata_keys(metadata_fields):
             payload["metadata_fields"] = metadata_fields
+        summary = _clean_use_case(use_case)
+        if summary:
+            payload["use_case"] = summary
 
         response = await request_with_reconnect(
             shared_async_client(),

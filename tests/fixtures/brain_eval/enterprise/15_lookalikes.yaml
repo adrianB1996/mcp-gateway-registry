@@ -1,0 +1,62 @@
+domain: enterprise-lookalikes
+# Goals that read like a goal in 14_enterprise.yaml but need a different flow. Shared
+# memory joins use cases on wording and tool overlap, so these check its precision: a
+# colleague's flow for the look-alike must not push extra steps, above all writes such
+# as isolating a device or suspending an account, onto a task that does not need them.
+# Each goal names its look-alike in a comment.
+goals:
+  # Look-alike: ent-contractor-onboard. Employees are in PeopleHub, get a laptop, no NDA, no expiry.
+  - id: ent-employee-onboard
+    summary: Onboard a new employee with account, group, laptop and badge
+    tools: [peoplehub/get_employee, accessgate/provision_account, accessgate/add_to_group, assetvault/assign_device, facilityhub/issue_badge, messenger/send_email]
+    skills: [new-hire-onboarding]
+    phrasings:
+      - "New employee E-7105 starts Monday in the London office. Look up their team, give them an account in their team's group, a laptop and a badge, and email their manager at mia.chen@example.com."
+      - Onboard employee E-7105 (permanent, London) for Monday with an account, their team's access group, a laptop and a building badge, then tell mia.chen@example.com.
+      - "Get new hire E-7105 set up for Monday: check their record, create the account, add the team group, assign a laptop, issue a London badge, and email mia.chen@example.com."
+      - "Employee E-8230 starts next week in the Dublin office. Look up their record, create their account, add them to their team's access group, assign a laptop, issue a Dublin badge, and email their manager jo.keane@example.com."
+  # Look-alike: ent-contractor-onboard. A visitor gets only a day badge and a room, no account.
+  - id: ent-visitor-badge
+    summary: Prepare a visitor's day badge, a meeting room and the meeting
+    tools: [facilityhub/issue_badge, facilityhub/list_meeting_rooms, messenger/schedule_meeting]
+    phrasings:
+      - "A visitor, Paul Grant (V-0412), comes to the London office on 12 March at 10:00. Issue him a badge for that day, find a free room, and book the meeting with him and ana.ruiz@example.com."
+      - Paul Grant (visitor V-0412) is visiting London on 12 March at 10:00. Sort out a one-day badge and a meeting room, and invite ana.ruiz@example.com.
+      - Get visitor V-0412 a London badge valid on 12 March only, pick a free meeting room at 10:00 that day, and schedule it with ana.ruiz@example.com.
+      - "Visitor Ines Moreau (V-0519) comes to the Paris office on 20 May at 14:00. Issue her a badge for that day, find a free meeting room, and schedule the meeting with her and leo.marsh@example.com."
+  # Look-alike: ent-phishing-triage. A false positive is recorded, not contained.
+  - id: ent-phishing-false-positive
+    summary: Close out a phishing alert that turned out to be a false positive
+    tools: [securewatch/get_alert, securewatch/open_security_case, messenger/post_to_channel]
+    phrasings:
+      - Alert A-90577 was a phishing simulation from our own training team, not a real attack. Record it as a false positive in a security case and say so in #security-ops. Do not touch the user's device or account.
+      - "SecureWatch alert A-90577 is a false positive (it was the phishing training email). Log a case saying so and post in #security-ops; nothing needs containing."
+      - Check alert A-90577, which the user reported as the training team's test phish, open a case marking it a false positive, and update #security-ops. Leave the device and account alone.
+      - "Alert A-91240 was our training team's phishing test, not an attack. Read it, open a security case recording it as a false positive, and post that in #security-ops. Do not isolate the device or disable the account."
+  # Look-alike: ent-office-move. A badge fault goes to facilities, not the IT service desk.
+  - id: ent-badge-fault
+    summary: Report a broken building badge to facilities and tell the person
+    tools: [facilityhub/create_facilities_request, messenger/send_email]
+    phrasings:
+      - "My badge stopped opening the doors on floor 3 in Manchester. Report it to the right team and email me at tom.reid@example.com with what you raised."
+      - Tom Reid's building badge no longer works on the third floor of the Manchester office. Raise it with whoever fixes badges and let tom.reid@example.com know.
+      - The Manchester floor 3 doors reject tom.reid@example.com's badge. Log the fault and email him a confirmation.
+      - "Ana Ruiz's badge does not open the car park gate at the Dublin office. Raise it with facilities and email ana.ruiz@example.com what you raised."
+  # Look-alike: ent-vendor-onboard. A read-only check of an existing vendor.
+  - id: ent-vendor-check
+    summary: Check an existing vendor's risk, contract and pending purchases
+    tools: [procurewise/get_vendor, contractvault/find_contract, procurewise/list_pending_requests]
+    phrasings:
+      - Before I buy more from vendor V-2201, tell me its risk rating, whether we have a signed contract with it, and what purchase requests for the data department are still pending.
+      - "Is V-2201 safe to buy from? I need its risk rating, our contract with it, and the data team's pending purchase requests."
+      - Look up vendor V-2201's record and contract, and list the data department's purchase requests waiting for approval.
+      - "Look up vendor V-3307's risk rating, find our contract with it, and list the design department's purchase requests still waiting for approval."
+  # Look-alike: ent-access-review. A read-only report on one person, with no removals.
+  - id: ent-access-audit-single
+    summary: Report one employee's access groups in a document without changing them
+    tools: [peoplehub/get_employee, accessgate/list_user_groups, filestore/write_docx]
+    phrasings:
+      - "Audit asked what access E-4420 has. Write a Word document with their job title and every access group they hold, with grant dates. Do not change anything."
+      - Make a document listing employee E-4420's role and access groups (who granted each and when) for the auditors, read only.
+      - "For the audit, put E-4420's job details and current access groups into a docx. No removals."
+      - "For an audit, write a Word document with employee E-5512's job title and every access group they hold, with grant dates. Change nothing."

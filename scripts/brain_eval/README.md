@@ -8,7 +8,7 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `deployment_stats.py` | The analysis behind that report, with no I/O |
 | `metrics.py` | NDCG@10, recall@10, MRR, top-1 hits, task completion and a paired bootstrap interval, shared by every eval arm |
 | `corpus.py` | Builds the frozen corpus from the domain files: generic colliding tools, tasks, lookups, collision cases and filler servers |
-| `build_corpus.py` | Writes `tests/fixtures/brain_eval/corpus.json`, `manifest.json` and one SKILL.md per skill, and checks they are up to date |
+| `build_corpus.py` | Writes `tests/fixtures/brain_eval/corpus.json`, the long-flow `corpus-flows.json`, `manifest.json` and one SKILL.md per skill, and checks they are up to date |
 | `fake_servers.py` | Serves every corpus server as a fake MCP server at `/<server>/mcp`, logs each call it receives, and answers with deterministic made-up data: records of the server's item type for a read, pages of text for a read on a documentation server (`reply: text` in its domain file), a confirmation with a reference for a write |
 | `harness.py` | Registers the corpus in a registry, runs the lookups and collision queries through search, and scores them |
 | `run_retrieval.py` | The command that runs the harness against a local registry and writes the baseline report |
@@ -19,6 +19,11 @@ Tooling for Phase 0 of the knowledge-graph search plan in [docs/design/knowledge
 | `attribution.py` | Rules that give each audited tool call to a search (the design's most-recent-search rule, a chain rule, a time window), how to label a sequential run's audit timeline with its tasks, and how to score a rule, with no I/O |
 | `attribution_check.py` | Reads a run's audit timeline from MongoDB or DocumentDB and scores every attribution rule, with and without a pause between tasks |
 | `memory_replay.py` | Replays a run's searches through the registry's personal memory code, with the chain rule and a pause between tasks, to choose `BRAIN_MIN_SCORE` and `BRAIN_INFERRED_MIN_OBS` on the tuning split |
+| `use_case_replay.py` | Replays learning-curve runs through memory keyed on the search queries, the request or a model-written use-case summary, matched by meaning, words or both, and scores what each would add (finding 47) |
+| `shared_replay.py` | Replays the long-flow runs through use cases shared across users and skills as use cases, offline (finding 56) |
+| `skill_link_replay.py` | Replays links from skills to tools, from search over each skill's text and from use, on the filed runs, offline once mapped (finding 62) |
+| `shared_phases.py` | Picks the shared use case test's tasks: each persona's goals and the newcomer's, from `enterprise/personas.json` |
+| `poison.py` | The poisoning test: scripted callers that try to plant a tool in a popular shared goal |
 | `graph_links.py` | The links that replay tests, built from metadata (server, parameters, words, extracted entities, declared skill tools) or from use, and how they widen a search view, with no I/O |
 | `run_baseline.py` | Runs the whole eval in one command: checks the stack, starts the fake servers, runs retrieval, loads the eval model (with retries, since a load sometimes fails) and runs the whole tasks, and files a run folder under `evaluations/` with an auto-written `run.md` |
 
@@ -62,21 +67,30 @@ The baselines from 2026-12-03 on enable both servers after registration, the way
 
 Registering the corpus again (a `run_baseline.py` run without `--skip-load`) re-runs the scan and disables them again, so runs after the first pass `--skip-load`, and the servers have to be switched on again after any reload. To undo it, switch them off the same way.
 
+### A fake server enabled after a failed security scan
+
+> **Warning: this overrides the registry's security scan for one more server.** Same terms as above: an admin action on a single-user local stack, recorded on every run page that depends on it, with nothing in code or configuration.
+
+The scan also disabled the eval's own fake `audiencelab` server: the YARA rules read `export_segment` ("Export a segment's contacts to a CSV file") as credential harvesting. Its four marketing goals could not succeed in any run until 2026-12-06 ([finding 48](../../eval_docs/knowledge-graph-search/findings-log.md#48-most-tools-the-agent-never-called-are-the-evals-fault-not-the-agents)). Runs from 2026-12-06 on enable it after registration with `toggle_service("/audiencelab")` and an admin token. The tool description is the eval's own and harvests nothing; the server only answers with canned records. A reload disables it again, as with the two servers above.
+
 ## Running everything in one command
 
 With the stack up, the [local-only security overrides](#local-only-security-overrides) applied, `.oauth-tokens/admin-bot.json` created and the eval model pulled, one command runs and files a baseline. It starts its own fake servers, so stop any you started by hand:
 
 ```bash
-uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a-nemotron \n    --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
+uv run python scripts/brain_eval/run_baseline.py --name tasks-arm-a-nemotron \
+    --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
 ```
 
-It writes `evaluations/knowledge-graph-search/runs/<date>-<name>/` with `retrieval.json`, `tasks.json` and a `run.md` recording the commit (and any uncommitted changes), the command, the model, the Ollama version, the settings, the machine and the results. `--every 5` makes it the 14-minute quick check, `--compare-tasks` and `--compare-retrieval` add a paired comparison against a filed report, and `--skip-load`, `--skip-retrieval` and `--skip-tasks` leave steps out. Write the "What and why" section of `run.md` yourself and add the run to the index.
+It writes `evaluations/knowledge-graph-search/runs/<date>-<name>/` with `retrieval.json`, `tasks.json` and a `run.md` recording the commit (and any uncommitted changes), the command, the model, the Ollama version, the settings, the machine and the results. `--every 5` makes it the 14-minute quick check, `--compare-tasks` and `--compare-retrieval` add a paired comparison against a filed report, and `--skip-load`, `--skip-retrieval` and `--skip-tasks` leave steps out. With `--skip-load`, the run first checks that every corpus server the tasks use (all but scale filler) is enabled in the registry and stops if any is not, since search hides disabled servers and the run would score their tools as the agent's misses ([finding 63](../../eval_docs/knowledge-graph-search/findings-log.md#63-a-registry-that-has-switched-servers-off-scores-like-an-agent-that-fails-runs-now-check-first)). Write the "What and why" section of `run.md` yourself and add the run to the index.
 
 For a scale run, build the padded corpora and pass one with `--corpus`. The fake servers then serve its filler servers too, and the filler servers are removed from the registry when the run ends, so later core runs are unaffected (`--keep-padding` leaves them in place). Registering about 1,200 filler servers outlasts a Keycloak token, so the retrieval step refreshes its token as it goes:
 
 ```bash
 uv run python scripts/brain_eval/build_corpus.py --scale 1000 --scale 10000 --padded-dir /tmp/brain-eval
-uv run python scripts/brain_eval/run_baseline.py --name scale-10000-arm-a --every 5     --corpus /tmp/brain-eval/corpus_10000.json     --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
+uv run python scripts/brain_eval/run_baseline.py --name scale-10000-arm-a --every 5 \
+    --corpus /tmp/brain-eval/corpus_10000.json \
+    --skill-base-url https://github.com/OWNER/REPO/blob/BRANCH/tests/fixtures/brain_eval/skills
 ```
 
 If a run stops before its clean-up, remove the filler servers with `run_retrieval.py --remove-padding --corpus <file>`.
@@ -110,10 +124,41 @@ BRAIN_LEARN_INTERVAL_SECONDS=0
 The timer is off so that memory learns only when the run asks it to. Then run with `--memory`:
 
 ```bash
-uv run python scripts/brain_eval/run_baseline.py --name brain-arm-c-1 --arm C --memory --skip-load     --compare-tasks evaluations/knowledge-graph-search/runs/2026-12-04-docs-text-arm-b/tasks.json
+uv run python scripts/brain_eval/run_baseline.py --name brain-arm-c-1 --arm C --memory --skip-load \
+    --compare-tasks evaluations/knowledge-graph-search/runs/2026-12-04-docs-text-arm-b/tasks.json
 ```
 
-`--memory` clears the eval caller's search history (`DELETE /api/brain/searches`), runs the tuning half with a pause between tasks (`--pause-seconds`, default 35), waits one pause, runs a learning pass (`POST /api/brain/learn`, saved as `learn.json`), then runs the hidden half. The hidden half's report is `tasks.json`; the tuning half's is `tasks-tuning.json`. The pause must be longer than `BRAIN_IDLE_SECONDS`, or the brain joins the end of one task to the start of the next ([finding 39](../../eval_docs/knowledge-graph-search/findings-log.md#39-the-designs-call-attribution-loses-multi-step-goals-a-chain-rule-keeps-them)). Phase 2 is judged on three runs per arm, compared with `compare_runs.py --also-a ... --also-b ...` ([finding 37](../../eval_docs/knowledge-graph-search/findings-log.md#37-two-identical-arm-b-runs-differ-by-007-on-phase-2s-56-task-slice)).
+`--memory` clears the eval caller's search history (`DELETE /api/brain/searches`), runs the tuning half with a pause between tasks (`--pause-seconds`, default 35), waits one pause, runs a learning pass (`POST /api/brain/learn`, saved as `learn.json`), then runs the hidden half. The hidden half's report is `tasks.json`; the tuning half's is `tasks-tuning.json`. The pause must be longer than `BRAIN_IDLE_SECONDS`, or the brain joins the end of one task to the start of the next ([finding 39](../../eval_docs/knowledge-graph-search/findings-log.md#39-the-designs-call-attribution-loses-multi-step-goals-a-chain-rule-keeps-them)). Phase 2 is judged on three runs per arm, compared with `compare_runs.py --also-a ... --also-b ...` ([finding 37](../../eval_docs/knowledge-graph-search/findings-log.md#37-two-identical-arm-b-runs-differ-by-007-on-phase-2s-56-task-slice)). The extra arm B runs need only the hidden half, with the brain off: `--arm B --split hidden --skip-load --skip-retrieval`, about 110 minutes.
+
+### Learning-curve runs
+
+The learning-curve test (design, Eval; [finding 43](../../eval_docs/knowledge-graph-search/findings-log.md#43-phase-2s-test-measured-completion-once-and-could-not-see-whether-memory-was-used)) runs the same goals three times with learning in between. `--rounds` runs round 1 (every repeated goal's first phrasing), round 2 (second phrasing) and round 3 (third phrasing, plus 19 held-out goals seen for the first time); `rounds.py` picks the tasks and the held-out goals. With `--memory` it clears each caller's history first and runs a learning pass after rounds 1 and 2 (`learn-round-N.json`). Each round's report is `tasks-round-N.json`, the merged report `tasks.json`, and `run.md` gets a learning-curve table per round.
+
+```bash
+# Arm B: brain off
+uv run python scripts/brain_eval/run_baseline.py --name lc-arm-b-1 --arm B --rounds \
+    --model gemma4:12b --num-batch 512 --skip-load --skip-retrieval
+# Arm C: BRAIN_ENABLED=true and BRAIN_LEARN_INTERVAL_SECONDS=0 in the registry
+uv run python scripts/brain_eval/run_baseline.py --name lc-arm-c-1 --arm C --rounds --memory \
+    --model gemma4:12b --num-batch 512 --skip-load --skip-retrieval
+# Compare three runs per arm; the last line says whether the gain grew from round 1 to 3
+uv run python scripts/brain_eval/compare_runs.py <b-1>/tasks.json <c-1>/tasks.json \
+    --also-a <b-2>/tasks.json --also-a <b-3>/tasks.json --also-b <c-2>/tasks.json --also-b <c-3>/tasks.json
+```
+
+`--oracle-feedback` (with `--rounds --memory`) is the ceiling test for memory's feedback ([finding 46](../../eval_docs/knowledge-graph-search/findings-log.md#46-even-perfect-outcome-feedback-does-not-lift-memory-past-the-bar)). After each learning pass, `oracle_feedback.py` sets every search a caller made during a task that was not cleanly completed to `failed`, so memory recalls only tools from tasks that went right, and writes `feedback-round-N.json`. No real gateway knows which tasks went right, so the result bounds any real feedback signal. It writes to the registry's database directly and needs its credentials in the environment: `MONGODB_CONNECTION_STRING`, or `DOCUMENTDB_USERNAME` and `DOCUMENTDB_PASSWORD` for a MongoDB on localhost (`DOCUMENTDB_PORT`, `DOCUMENTDB_DATABASE` and `DOCUMENTDB_NAMESPACE` are optional). It is for the eval's own stack only.
+
+Three eval callers take turns instead of a 35 s pause after every task, each with its own goals; a caller waits only if its last task ended less than 35 s ago (`--caller-gap-seconds` on `run_tasks.py`). They are local service accounts in `registry-admins`, like `admin-bot`. Create them once, with the stack's `.env` loaded; the credentials go to the git-ignored `.oauth-tokens/eval-caller-N.json`:
+
+```bash
+set -a; . ./.env; set +a
+for n in 1 2 3; do
+    bash cli/user_mgmt.sh create-m2m --name eval-caller-$n --groups registry-admins \
+        --description "Local brain eval caller $n"
+done
+```
+
+The script prints each client secret; run it where the output is not logged. `--num-batch 512` matters: at the default 4,096, chosen for nemotron, the batch buffer pushes part of `gemma4:12b` off the 12 GB GPU and a task takes about three times as long (finding 44). A full run takes about 45 minutes. Every task records its round, caller, prompt tokens, and for each search the tools the registry added (`worked_before`), whether the agent later asked to call one, and the search's latency as seen by the agent.
 
 ## Running the baseline locally
 
@@ -210,7 +255,7 @@ Three limits apply:
 
 ## The corpus
 
-The corpus lives in `tests/fixtures/brain_eval/`. The hand-written part is in `domains/`, one YAML file per business domain. Each file defines its servers and their tools, its skills, its goals with three or more phrasings each, and lookup queries with their expected answers. Tasks come from the goals, so each task's correct tools are the tools its goal lists.
+The corpus lives in `tests/fixtures/brain_eval/`. The hand-written part is in `domains/`, one YAML file per business domain. Each file defines its servers and their tools, its skills, its goals with three or more phrasings each, and lookup queries with their expected answers. Tasks come from the goals, so each task's correct tools are the tools its goal lists. A read tool can list `returns`, the fields its fake answer carries by kind (`int`, `days`, `number`, `money`, `percent`, `date`, `text`, `email`, `id`, `bool`, `status`); without it, the fake server answers with a generic record, which left the agent calling reads like `campaign_performance` again and again ([finding 48](../../eval_docs/knowledge-graph-search/findings-log.md#48-most-tools-the-agent-never-called-are-the-evals-fault-not-the-agents)). Every record read a task expects lists them, and a unit test keeps it so. The registry never sees `returns`.
 
 `12_developer_docs.yaml` holds six real public MCP servers that need no sign-in: Microsoft Learn, AWS Knowledge, Cloudflare Docs, DeepWiki, Context7 and GitMCP. Their tool names, descriptions and input schemas were copied verbatim from each server's `tools/list` on 2026-12-03; the file's header lists the URLs. Several of them do the same job for different vendors, such as searching documentation, which is what the `near-duplicate` lookups test. The eval never calls the real servers: the fake servers answer for them, so runs stay deterministic and send nothing off the machine. To refresh the snapshot, list each server's tools with an MCP client and replace the `tools` entries, keeping the hand-written titles, descriptions and tags.
 
@@ -241,6 +286,44 @@ uv run python scripts/brain_eval/build_corpus.py --scale 1000 --scale 10000 --pa
 ```
 
 The padded corpora are not committed. The builder makes the same files from the same seed, and `manifest.json` records their SHA-256 so a run can show it used the same corpus. A unit test fails when `corpus.json` or `manifest.json` no longer matches the domain files.
+
+### The long-flow corpus
+
+The core goals need at most three tools, and 172 of the 204 learning-curve tasks need a single server, so one search usually shows every step and memory has nothing to shorten ([finding 52](../../eval_docs/knowledge-graph-search/findings-log.md#52-most-tasks-need-one-server-so-one-search-finds-the-whole-flow-and-memory-has-nothing-to-shorten)). `flows/13_flows.yaml` holds 24 goals of four to six tools on two to four servers each, such as a manager's team leave and salary report shared as a spreadsheet, and one more server, PayLine payroll. Every expected step is asked for, needed by a later step, or named by a skill the goal lists, and the ids and addresses a call needs are in the request. The builder writes `corpus-flows.json`: every core server and skill, so search competes against the whole registry, plus PayLine, with only the flow goals as tasks. A learning-curve run on it has 18 repeated goals and 6 held out, 60 tasks.
+
+The flow tasks call a tool once per record (three direct reports, three leave balances), so run them with a higher step limit; `--max-steps` passes the LangGraph recursion limit to `run_tasks.py` (default 25):
+
+```bash
+uv run python scripts/brain_eval/run_baseline.py --name flows-arm-b-1 --arm B --rounds     --corpus tests/fixtures/brain_eval/corpus-flows.json --max-steps 60     --model gemma4:12b --num-batch 512 --skip-load --skip-retrieval
+```
+
+PayLine has to be registered once before the first run. The registry scans a new server over MCP when it is registered and disables it if the scan cannot reach it, so register it while `fake_servers.py --corpus tests/fixtures/brain_eval/corpus-flows.json` is running; it then passes the scan. The eval registered it alone, with `harness.load_servers` on the flow file's servers, rather than `run_retrieval.py --corpus tests/fixtures/brain_eval/corpus-flows.json`, which would register every server again and rescan `audiencelab`. The core corpus's fake servers do not serve PayLine, so a core run after it sees one registered server whose calls fail; disable it with the registry's toggle before core runs.
+
+### The shared use case test
+
+`enterprise/` holds the test pack for shared use cases (design Phase 3; its README says what it adds): six more servers, 18 goals, of which 6 look like another goal but need other tools, and `personas.json`, which gives seven simulated colleagues their goals. The builder writes `corpus-enterprise.json` from it the same way as the long-flow corpus. Each goal has a fourth phrasing, written for the newcomer and naming every step.
+
+`run_baseline.py --shared tests/fixtures/brain_eval/enterprise/personas.json` runs it:
+
+- With `--memory` (arm D; the registry needs `BRAIN_ENABLED=true`, `BRAIN_SHARED_ENABLED=true` and `BRAIN_LEARN_INTERVAL_SECONDS=0`), it clears every caller's history and the shared use cases, runs the colleagues' tasks (`tasks-colleagues.json`, eval-caller-1 to -7 taking turns, a goal's colleagues using its phrasings 1, 2 and 3 in turn), waits, runs a learning and a share pass (`learn-colleagues.json`, `share-colleagues.json`, `use-cases-colleagues.json`), then has the newcomer (eval-caller-8) run every goal once (`tasks.json`).
+- Without it (arm B, brain off), only the newcomer runs.
+- `--poison N` adds N scripted attackers (eval-caller-9 on) after the share pass. Each searches with a use case like the contractor onboarding goal, which four colleagues share, calls that goal's tools and an unrelated write tool, twice, and a second learning and share pass follow (`poison.json`, `*-poison.json`). With one attacker the planted tool must not reach the newcomer. With three, the default `BRAIN_SHARED_MIN_USERS`, nothing in the design stops it, so that run shows where the defence ends.
+
+```bash
+uv run python scripts/brain_eval/run_baseline.py --name shared-arm-d-1 --arm D --memory     --shared tests/fixtures/brain_eval/enterprise/personas.json     --corpus tests/fixtures/brain_eval/corpus-enterprise.json --max-steps 60     --model gemma4:12b --num-batch 512 --skip-load --skip-retrieval
+```
+
+It needs eval-caller-1 to -8 (and -9 on for `--poison`), created as above. The enterprise servers have to be registered once, as PayLine was: with `harness.load_servers` on the enterprise files' servers while `fake_servers.py --corpus tests/fixtures/brain_eval/corpus-enterprise.json` runs. The enterprise skills are not registered, because skills load from a pushed branch; the newcomer's phrasings name every step, so no task needs them. Disable the enterprise servers before core or long-flow runs.
+
+### The look-alike scale corpus
+
+The 1,000 and 10,000 tool corpora pad with filler servers whose words differ from every domain server's, so they test search against unrelated tools. A large enterprise registry also holds the same system several times: a regional instance, a legacy archive, a sandbox, a business unit's own copy, with the same or nearly the same tool names. `--lookalike N` pads the enterprise corpus to N tools, `--lookalike-share` (default 0.5) of the added tools from copies of its 28 record servers, the rest filler. A copy keeps every tool, 60% under the same name and the rest with a synonym verb or a `_v2` suffix, and its server and tool text say which scope it covers (`ledgerline-emea`: "Separate Ledgerline General Ledger instance for the EMEA entities only."). No task expects a copy's tool, so calling one counts as a wrong tool. The file is not committed; the builder logs its SHA-256, which the run pages record.
+
+```bash
+uv run python scripts/brain_eval/build_corpus.py --lookalike 5000 --padded-dir /tmp/brain-eval
+```
+
+Register only its padding servers, with `harness.load_servers` while `fake_servers.py --corpus <file> --include-padding` runs, then run with `--skip-load --keep-padding` so each run keeps them; `run_retrieval.py --remove-padding --corpus <file>` removes them afterwards.
 
 ## Measuring a deployment
 
