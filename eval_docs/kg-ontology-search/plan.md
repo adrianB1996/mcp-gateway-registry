@@ -133,6 +133,17 @@ Learned from feedback:
 
 Before any search, review 50 tools and 20 skills by hand against what the model extracted.
 
+### Choosing the builder model: a bake-off
+
+SING built its graph with an API model (DeepSeek-V3.2), and small local models often break schema-bound JSON. Building is offline, like indexing, so the local-only rule for agents under test does not bind it. Price barely separates the candidates (a few dollars at 5,000 tools), so pick on quality:
+
+- **Candidates:** Claude Haiku 5.5 (Batch API), DeepSeek V4 Flash, Qwen3.5-35B through a hosting provider (top of the Structured Output Benchmark, arXiv 2604.25359), and the local `gemma4:12b`.
+- **Test set:** the same 50 tools and 20 skills as the hand review, the same prompt and schema for every model, temperature 0.
+- **Scores:** share of replies that pass the schema on the first try and after retries; on the hand review, share of actions, capabilities, systems and scopes judged right; cost and time per 50 tools. Graded without knowing which model wrote which reply.
+- **Pick:** the best hand-review score among models whose JSON passes at least 95% after retries; on a tie, the cheaper. Prices are checked on each provider's own page first, and keys go in `.env`.
+- **Fairness:** whatever text the winner writes (actions, capabilities) is also added to tool-level search's documents, so a graph win comes from the structure, not from better descriptions.
+- **Local side check:** if an API model wins, the local model also builds the 5,000-tool graph and runs the gate, because an organisation may not be allowed to send its registry to an API.
+
 ### `search_graph`
 
 Parameters: `query`, `use_case`, `max_results`, and optionally `previous_search_id` with `previous_solved`, the feedback shortcut.
@@ -190,7 +201,7 @@ Four setups, all on the same code base:
 
 0. Branch, worktree and plan. Done 2026-12-12.
 1. Neo4j service, store interface, loader and snapshot.
-2. Ontology builder and cache; the hand review; build our 5,000-tool corpus and record its hash.
+2. Ontology builder and cache; the model bake-off on 50 tools and 20 skills (well under $1); build our 5,000-tool corpus with the winner and record its hash.
 3. `search_graph` and the gate on our corpora. On the current code, since nothing upstream changed in search. If the gate fails here, stop and look before building more.
 4. Real data: download MCP-Atlas and verified-mcp-tools, build the 5,000-tool registry, split history and test, write the skills, fix the gold skills, split the test queries. Freeze and hash all of it.
 5. Build the real-data graph; the gate on the MCP-Atlas test half.
