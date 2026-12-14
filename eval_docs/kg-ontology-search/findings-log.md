@@ -24,3 +24,16 @@ Checked against what the core corpus knows and the builder never saw:
 - **Skill to tool, by vector:** ranking the 127 named domain tools for each skill by the closest pair of extracted actions puts 82% of the true tools in the top 5 and 95% in the top 10 (median rank 2). The same ranking on raw text, the skill's description and body against each tool's description, gives 78% and 86% (median rank 3). The extracted actions do a little better than raw text; with 65 pairs the gap is not yet a result.
 
 Which issues come from the model's size: none of findings 1 to 3 (a setting, the embedding step and missing data). The uneven wording between skills and tools is partly the model and mostly the method, since each server and skill is extracted alone with free text; giving the model the labels already in use, or a pass that maps new labels onto them, should help more than a larger model. The bake-off now has an objective score for this: skill-to-true-tool recall@5 on the core corpus, next to effect accuracy and the raw-text baseline above.
+
+## 5. The 5,011-tool extraction, and a larger local model does no better (2026-12-14)
+
+`gemma4:12b` extracted the real registry (525 servers, 5,011 tools) in 52 minutes: 517 servers, every MCP-Atlas and look-alike server among them, all on the first try. The 8 failures are all random fill servers. In 6 the model changed tool names (`get_longevity` written as `longevity`), one was still too long for a 16K context, and one has dozens of Spanish tool names it dropped. Listing each server's exact tool names as an enum in the reply schema should end the renaming.
+
+`qwen3:14b`, the larger model already installed, on the same core corpus with the same prompt (`scripts/graph/score_extraction.py`):
+
+| Model | Servers ok | Effect accuracy | Skill-to-tool recall@5 | recall@10 | Time |
+|---|---|---|---|---|---|
+| `gemma4:12b` | 28 of 28 | 187 of 187 | 82% (65 pairs) | 95% | 131 s |
+| `qwen3:14b` | 26 of 28 | 169 of 171 | 76% (58 pairs) | 93% | 609 s |
+
+The larger local model is slower, fails more and scores lower, so `gemma4:12b` stays the local builder. The API models in the bake-off are still untested.
