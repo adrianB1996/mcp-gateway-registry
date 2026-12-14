@@ -13,3 +13,14 @@ Merging action labels by `nomic-embed-text` similarity at 0.92 joined "request c
 ## 3. MCP-Atlas tool descriptions have to be recovered (2026-12-14)
 
 MCP-Atlas lists its 220 tools by name only; its server template pins packages and holds no descriptions either. verified-mcp-tools describes 5 of them by server and name; Glama's catalog needs a key and attribution. `scripts/graph/atlas_tool_sources.py` downloads each pinned package as an archive, never runs it, and reads each description next to the tool's name: 166 of 220 found. Of the 54 missing, 25 are on four servers the template does not list (AniList, F1, Rijksmuseum, balldontlie) and 11 are Notion's, generated from an OpenAPI file at run time. Missing tools enter the registry with an empty description, the same text for every search setup.
+
+## 4. The local extraction is good enough to go on with (2026-12-14)
+
+Checked against what the core corpus knows and the builder never saw:
+
+- **Effect:** 187 of 187 tools were marked reads or writes correctly.
+- **Domain:** right for every server, but with different words for the same area ("hr" and "human resources", "legal" and "legal compliance"). Domains are not merged yet.
+- **Skill to tool, by exact label:** of the 65 pairs of a skill and a tool it really uses, 3 share an action label (5%) and 21 share a capability label (32%). The model words the same work differently from each side ("post adjustments" in a skill, "post adjusting entry" on the tool), so search cannot rely on exact labels.
+- **Skill to tool, by vector:** ranking the 127 named domain tools for each skill by the closest pair of extracted actions puts 82% of the true tools in the top 5 and 95% in the top 10 (median rank 2). The same ranking on raw text, the skill's description and body against each tool's description, gives 78% and 86% (median rank 3). The extracted actions do a little better than raw text; with 65 pairs the gap is not yet a result.
+
+Which issues come from the model's size: none of findings 1 to 3 (a setting, the embedding step and missing data). The uneven wording between skills and tools is partly the model and mostly the method, since each server and skill is extracted alone with free text; giving the model the labels already in use, or a pass that maps new labels onto them, should help more than a larger model. The bake-off now has an objective score for this: skill-to-true-tool recall@5 on the core corpus, next to effect accuracy and the raw-text baseline above.

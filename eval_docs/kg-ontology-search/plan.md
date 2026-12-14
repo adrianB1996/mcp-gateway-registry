@@ -138,9 +138,9 @@ Before any search, review 50 tools and 20 skills by hand against what the model 
 
 SING built its graph with an API model (DeepSeek-V3.2), and small local models often break schema-bound JSON. Building is offline, like indexing, so the local-only rule for agents under test does not bind it. Price barely separates the candidates (a few dollars at 5,000 tools), so pick on quality:
 
-- **Candidates:** Claude Haiku 5.5 (Batch API), DeepSeek V4 Flash, Qwen3.5-35B through a hosting provider (top of the Structured Output Benchmark, arXiv 2604.25359), and the local `gemma4:12b`.
+- **Candidates:** Claude Haiku 5.5 (Batch API), DeepSeek V4 Flash, Qwen3.5-35B through a hosting provider (top of the Structured Output Benchmark, arXiv 2604.25359), and the local `gemma4:12b`, plus the larger local `qwen3:14b` and `qwen3.6:35b` (the last does not fit in 12 GB of video memory and runs partly on the CPU, so slowly).
 - **Test set:** the same 50 tools and 20 skills as the hand review, the same prompt and schema for every model, temperature 0.
-- **Scores:** share of replies that pass the schema on the first try and after retries; on the hand review, share of actions, capabilities, systems and scopes judged right; cost and time per 50 tools. Graded without knowing which model wrote which reply.
+- **Scores:** on the core corpus, where the truth is known: effect accuracy against each tool's read-only flag, and skill-to-true-tool recall@5 by action vectors, next to the raw-text baseline (78%; `gemma4:12b` scored 82%, finding 4). Then share of replies that pass the schema on the first try and after retries; on the hand review, share of actions, capabilities, systems and scopes judged right; cost and time per 50 tools. Graded without knowing which model wrote which reply.
 - **Pick:** the best hand-review score among models whose JSON passes at least 95% after retries; on a tie, the cheaper. Prices are checked on each provider's own page first, and keys go in `.env`.
 - **Fairness:** whatever text the winner writes (actions, capabilities) is also added to tool-level search's documents, so a graph win comes from the structure, not from better descriptions.
 - **Local side check:** if an API model wins, the local model also builds the 5,000-tool graph and runs the gate, because an organisation may not be allowed to send its registry to an API.
