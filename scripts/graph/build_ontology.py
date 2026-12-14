@@ -60,6 +60,9 @@ DEFAULT_MODEL: str = "gemma4:12b"
 DEFAULT_OLLAMA_URL: str = "http://127.0.0.1:11434"
 DEFAULT_CACHE_DIR: Path = _REPO_ROOT / ".scratchpad" / "graph" / "cache"
 MAX_ATTEMPTS: int = 3
+# Ollama's default context is too short for servers with 30 or more tools.
+# A larger context does not change the reply to a prompt that already fit.
+CONTEXT_TOKENS: int = 16384
 REQUEST_TIMEOUT_SECONDS: float = 600.0
 MAX_DESCRIPTION_CHARS: int = 1200
 MAX_SKILL_BODY_CHARS: int = 6000
@@ -173,7 +176,7 @@ class OllamaClient:
                 "stream": False,
                 "think": False,
                 "format": schema,
-                "options": {"temperature": 0},
+                "options": {"temperature": 0, "num_ctx": CONTEXT_TOKENS},
                 "messages": [
                     {"role": "system", "content": instructions},
                     {"role": "user", "content": prompt},
@@ -207,7 +210,12 @@ def _extract(
     schema = model_cls.model_json_schema()
     last_error = ""
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        text = client.chat_json(instructions, prompt, schema)
+        try:
+            text = client.chat_json(instructions, prompt, schema)
+        except httpx.HTTPStatusError as e:
+            raise ExtractionError(
+                f"{kind}: model refused the request: {e.response.text[:300]}"
+            ) from e
         try:
             reply = model_cls.model_validate_json(text)
             if check:
