@@ -210,7 +210,7 @@ def _merge_synonyms(
     mappings, report = {}, {}
     for kind in LABEL_KINDS:
         vectors = embed_labels(sorted(counts[kind]), EMBED_CACHE_FILE, base_url)
-        mappings[kind], review = plan_merges(counts[kind], vectors)
+        mappings[kind], review = plan_merges(counts[kind], vectors, same_verb=kind == "action")
         report[kind] = {
             "labels": len(counts[kind]),
             "merged_away": len(mappings[kind]),

@@ -55,8 +55,14 @@ def plan_merges(
     vectors: dict[str, list[float]],
     merge_threshold: float = MERGE_THRESHOLD,
     review_threshold: float = REVIEW_THRESHOLD,
+    same_verb: bool = False,
 ) -> tuple[dict[str, str], list[tuple[str, str, float]]]:
-    """Return a label-to-canonical map and the borderline pairs for review."""
+    """Return a label-to-canonical map and the borderline pairs for review.
+
+    With ``same_verb``, two labels merge only if their first words match: short
+    phrases embed close even when the verbs are opposite ("request code reviews"
+    and "provide code reviews"), so such pairs are only reported.
+    """
     labels = sorted(counts)
     parent = {label: label for label in labels}
 
@@ -70,7 +76,8 @@ def plan_merges(
     for i, first in enumerate(labels):
         for second in labels[i + 1 :]:
             score = _cosine(vectors[first], vectors[second])
-            if score >= merge_threshold:
+            verbs_match = first.split()[0] == second.split()[0]
+            if score >= merge_threshold and (verbs_match or not same_verb):
                 parent[find(first)] = find(second)
             elif score >= review_threshold:
                 review.append((first, second, round(score, 3)))

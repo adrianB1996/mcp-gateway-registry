@@ -122,3 +122,14 @@ class TestMergeLabels:
         merged = apply_merges(extraction, {"action": {"y": "x"}, "entity": {}, "capability": {}})
         assert merged["servers"]["/s"]["tools"][0]["actions"] == ["x"]
         assert extraction["servers"]["/s"]["tools"][0]["actions"] == ["x", "y"]
+
+    def test_opposite_verbs_do_not_merge_with_same_verb(self):
+        from collections import Counter
+
+        from graph.merge_labels import plan_merges
+
+        counts = Counter({"request code reviews": 1, "provide code reviews": 1})
+        vectors = {"request code reviews": [1.0, 0.0], "provide code reviews": [0.99, 0.05]}
+        mapping, review = plan_merges(counts, vectors, same_verb=True)
+        assert mapping == {}
+        assert [pair[:2] for pair in review] == [("provide code reviews", "request code reviews")]

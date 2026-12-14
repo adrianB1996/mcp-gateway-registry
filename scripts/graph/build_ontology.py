@@ -54,7 +54,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION: str = "1"
+# 2: thinking off; with it on, gemma4 can spend every token reasoning and answer nothing.
+PROMPT_VERSION: str = "2"
 DEFAULT_MODEL: str = "gemma4:12b"
 DEFAULT_OLLAMA_URL: str = "http://127.0.0.1:11434"
 DEFAULT_CACHE_DIR: Path = _REPO_ROOT / ".scratchpad" / "graph" / "cache"
@@ -170,6 +171,7 @@ class OllamaClient:
             json={
                 "model": self.model,
                 "stream": False,
+                "think": False,
                 "format": schema,
                 "options": {"temperature": 0},
                 "messages": [
@@ -179,7 +181,10 @@ class OllamaClient:
             },
         )
         response.raise_for_status()
-        return response.json()["message"]["content"]
+        body = response.json()
+        if body.get("done_reason") == "length":
+            logger.warning(f"reply cut at the token limit after {body.get('eval_count')} tokens")
+        return body["message"]["content"]
 
 
 def _extract(
