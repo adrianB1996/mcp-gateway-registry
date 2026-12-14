@@ -157,6 +157,45 @@ def _to_snapshot_server(
     )
 
 
+def _atlas_schema(
+    row: dict,
+) -> dict:
+    required = list(row.get("requiredParams", []))
+    names = required + list(row.get("optionalParams", []))
+    return {"type": "object", "properties": {name: {} for name in names}, "required": required}
+
+
+def atlas_snapshot_servers(
+    atlas_tools: dict,
+) -> list[SnapshotServer]:
+    """Turn the output of atlas_tool_sources.py into snapshot servers.
+
+    Tools whose description was not found keep an empty description: every
+    search setup sees the same text, so the comparison stays fair.
+    """
+    by_server: dict[str, list[dict]] = defaultdict(list)
+    for row in atlas_tools["found"] + atlas_tools["missing"]:
+        by_server[row["server"]].append(row)
+    servers = []
+    for name, rows in sorted(by_server.items()):
+        server_id = f"/atlas/{name}"
+        tools = [
+            SnapshotTool(
+                id=f"{server_id}/{row['name']}",
+                name=row["name"],
+                description=row.get("description", ""),
+                input_schema=_atlas_schema(row),
+            )
+            for row in sorted(rows, key=lambda row: row["name"])
+        ]
+        servers.append(
+            SnapshotServer(
+                id=server_id, name=name, title=name, description="", tags=[], tools=tools
+            )
+        )
+    return servers
+
+
 def pick_servers(
     verified: dict[str, dict],
     atlas_names: list[str],
@@ -216,10 +255,14 @@ def main() -> int:
     )
     servers = [_to_snapshot_server(key, verified[key], "lookalike") for key in lookalikes]
     servers += [_to_snapshot_server(key, verified[key], "fill") for key in fill]
+    source = "verified-mcp-tools part"
     if args.atlas_tools:
-        logger.error("MCP-Atlas tool descriptions are not wired in yet")
-        return 2
-    snapshot = Snapshot(source="verified-mcp-tools part", servers=servers, skills=[])
+        atlas_servers = atlas_snapshot_servers(
+            json.loads(args.atlas_tools.read_text(encoding="utf-8"))
+        )
+        servers = atlas_servers + servers
+        source = "MCP-Atlas servers plus verified-mcp-tools look-alikes and fill"
+    snapshot = Snapshot(source=source, servers=servers, skills=[])
     text = snapshot_json(snapshot)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(text, encoding="utf-8", newline="\n")
