@@ -85,6 +85,11 @@ class ToolExtraction(_Labelled):
     """What the model says about one tool."""
 
     tool_name: str
+    example_requests: list[str] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Short requests a user might make that this tool answers; written first",
+    )
     actions: list[str] = Field(
         min_length=1,
         max_length=MAX_ACTIONS_PER_TOOL,
