@@ -202,7 +202,7 @@ Four setups, all on the same code base:
 
 0. Branch, worktree and plan. Done 2026-12-12.
 1. Neo4j service, store interface, loader and snapshot. Done 2026-12-14 for the corpus snapshot: the in-memory and Neo4j stores pass the same tests against a live Neo4j; a snapshot through the registry API waits for the stack. Data for step 4 is downloaded, pinned to its Hugging Face revision, under `.scratchpad/graph/data/`.
-2. Ontology builder and cache; the model bake-off on 50 tools and 20 skills (well under $1); build our 5,000-tool corpus with the winner and record its hash.
+2. Ontology builder and cache; the model bake-off on 50 tools and 20 skills (well under $1); build our 5,000-tool corpus with the winner and record its hash. The local side is done 2026-12-14: `scripts/graph/build_ontology.py` (Ollama, thinking off, prompt version 2), `load_graph.py` and `merge_labels.py`. On the core corpus `gemma4:12b` gave 50 of 50 valid replies on the first try in 131 seconds; the graph (hash `2595b3d6`) holds 187 tools, 322 actions, 61 entities, 70 capabilities, 27 systems and 22 skills, and is loaded in Neo4j. The bake-off's API candidates wait for keys.
 3. `search_graph` and the gate on our corpora. On the current code, since nothing upstream changed in search. If the gate fails here, stop and look before building more.
 4. Real data: download MCP-Atlas and verified-mcp-tools, build the 5,000-tool registry, split history and test, write the skills, fix the gold skills, split the test queries. Freeze and hash all of it.
 5. Build the real-data graph; the gate on the MCP-Atlas test half.
