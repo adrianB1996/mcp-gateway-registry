@@ -77,3 +77,48 @@ class TestBuildGraph:
     def test_hash_is_stable(self):
         first = build_graph(_snapshot(), _extraction()).graph_hash()
         assert first == build_graph(_snapshot(), _extraction()).graph_hash()
+
+
+class TestMergeLabels:
+    """Synonym merging by vector, without a model."""
+
+    def test_close_labels_merge_to_the_most_frequent(self):
+        from collections import Counter
+
+        from graph.merge_labels import plan_merges
+
+        counts = Counter({"refund payment": 3, "refund a payment": 1, "list invoices": 2})
+        vectors = {
+            "refund payment": [1.0, 0.0],
+            "refund a payment": [0.99, 0.05],
+            "list invoices": [0.0, 1.0],
+        }
+        mapping, review = plan_merges(counts, vectors)
+        assert mapping == {"refund a payment": "refund payment"}
+        assert review == []
+
+    def test_borderline_pair_is_reported_not_merged(self):
+        from collections import Counter
+
+        from graph.merge_labels import plan_merges
+
+        counts = Counter({"a": 1, "b": 1})
+        mapping, review = plan_merges(counts, {"a": [1.0, 0.0], "b": [0.88, 0.475]})
+        assert mapping == {}
+        assert [pair[:2] for pair in review] == [("a", "b")]
+
+    def test_apply_merges_removes_duplicates(self):
+        from graph.merge_labels import apply_merges
+
+        extraction = {
+            "servers": {
+                "/s": {
+                    "capabilities": ["crm"],
+                    "tools": [{"actions": ["x", "y"], "entities": []}],
+                }
+            },
+            "skills": {},
+        }
+        merged = apply_merges(extraction, {"action": {"y": "x"}, "entity": {}, "capability": {}})
+        assert merged["servers"]["/s"]["tools"][0]["actions"] == ["x"]
+        assert extraction["servers"]["/s"]["tools"][0]["actions"] == ["x", "y"]

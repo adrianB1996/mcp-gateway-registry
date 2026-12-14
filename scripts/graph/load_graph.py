@@ -31,6 +31,13 @@ for _path in (str(_SCRIPTS_DIR), str(_REPO_ROOT)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from graph.merge_labels import (  # noqa: E402
+    LABEL_KINDS,
+    apply_merges,
+    embed_labels,
+    label_counts,
+    plan_merges,
+)
 from graph.snapshot import (  # noqa: E402
     Snapshot,
     load_snapshot,
@@ -48,6 +55,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 DEFAULT_NEO4J_URI: str = "bolt://127.0.0.1:7687"
+DEFAULT_OLLAMA_URL: str = "http://127.0.0.1:11434"
+EMBED_CACHE_FILE: Path = _REPO_ROOT / ".scratchpad" / "graph" / "label-vectors.json"
+REVIEW_PAIRS_SHOWN: int = 15
 
 
 class GraphParts:
@@ -192,6 +202,24 @@ def _load_neo4j(
         store.close()
 
 
+def _merge_synonyms(
+    extraction: dict,
+) -> tuple[dict, dict[str, object]]:
+    counts = label_counts(extraction)
+    base_url = os.getenv("OLLAMA_URL", DEFAULT_OLLAMA_URL)
+    mappings, report = {}, {}
+    for kind in LABEL_KINDS:
+        vectors = embed_labels(sorted(counts[kind]), EMBED_CACHE_FILE, base_url)
+        mappings[kind], review = plan_merges(counts[kind], vectors)
+        report[kind] = {
+            "labels": len(counts[kind]),
+            "merged_away": len(mappings[kind]),
+            "merges": dict(sorted(mappings[kind].items())[:REVIEW_PAIRS_SHOWN]),
+            "review_pairs": review[:REVIEW_PAIRS_SHOWN],
+        }
+    return apply_merges(extraction, mappings), report
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Turn a snapshot and its extraction into a graph, and load it",
@@ -201,6 +229,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument("--extraction", type=Path, required=True)
     parser.add_argument("--neo4j", action="store_true", help="Clear Neo4j and load the graph")
+    parser.add_argument("--merge", action="store_true", help="Merge synonym labels by vector")
     return parser.parse_args()
 
 
@@ -212,8 +241,13 @@ def main() -> int:
     if extraction["snapshot_sha256"] != snapshot_sha:
         logger.error("The extraction was built from another snapshot")
         return 2
+    merge_report: dict[str, object] = {}
+    if args.merge:
+        extraction, merge_report = _merge_synonyms(extraction)
+        logger.info(f"Label merges:\n{json.dumps(merge_report, indent=2)}")
     parts = build_graph(snapshot, extraction)
     report = {
+        "synonyms_merged": args.merge,
         "snapshot_sha256": snapshot_sha,
         "model": extraction["model"],
         "prompt_version": extraction["prompt_version"],
