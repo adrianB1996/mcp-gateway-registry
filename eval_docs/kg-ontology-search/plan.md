@@ -44,8 +44,9 @@ The eval worktree stays on its branch for good: it is the record the run pages l
 
 ### Sources
 
-- **Tasks and their servers:** `ScaleAI/MCP-Atlas` on Hugging Face (CC BY 4.0, 15.6 MB Parquet). 500 tasks over 36 real servers; each needs 3 to 6 tool calls across servers, the prompt never names a tool, and the gold calls are in `TRAJECTORY`. The tool descriptions and schemas are not in the Parquet: they come from the server template in its GitHub repository (MIT). The card says 220 tools and the repository 307; count them ourselves.
+- **Tasks and their servers:** `ScaleAI/MCP-Atlas` on Hugging Face (CC BY 4.0, 15.6 MB Parquet). 500 tasks over 36 real servers; each needs 3 to 6 tool calls across servers by the paper (the gold paths in the file hold 3 to 17 calls, median 5; 106 of the 220 enabled tools appear in them), the prompt never names a tool, and the gold calls are in `TRAJECTORY`. The tool descriptions and schemas are not in the Parquet: they come from the server template in its GitHub repository (MIT). The card says 220 tools and the repository 307; count them ourselves.
 - **Padding and real look-alikes:** `AgenticResourceDiscovery/verified-mcp-tools` (CC BY 4.0, 45.9 MB JSONL). 31,411 tools with descriptions and JSON schemas from 2,223 live servers, read around August 2026, duplicates kept.
+- **Downloaded 2026-12-14** to `.scratchpad/graph/data/` (never committed), pinned: MCP-Atlas at revision `8c563b55`, Parquet SHA-256 `2d7bc052...58d0`; verified-mcp-tools at revision `8356c907`, `tools.jsonl` SHA-256 `b98e7aa2...3ece`, `servers.jsonl` `338bb372...6f1f`. MCP-Atlas names its tools but holds no descriptions; those come from its GitHub server template, not yet downloaded.
 - **Skill style and capability list:** Anthropic's `knowledge-work-plugins` (Apache 2.0): 254 real enterprise skills shipped with the MCP servers they use. Not loaded; used as the model for how our skills are written and for the list of capabilities (CRM, project tracker, data warehouse, HRIS and so on).
 
 ### The registry
@@ -162,7 +163,7 @@ Parameters: `query`, `use_case`, `max_results`, and optionally `previous_search_
 
 ### Changes to the code
 
-- `docker-compose`: a `neo4j` service behind the `graph` profile, password from `.env` (done, uncommitted).
+- `docker-compose`: a `neo4j` service behind the `graph` profile, password from `.env` (done).
 - Settings: `GRAPH_SEARCH_ENABLED`, `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`.
 - `registry/graph/`: the store interface, the Neo4j store, search and feedback; routes `POST /api/graph/search` and `POST /api/graph/feedback`.
 - `scripts/graph/`: the snapshot, the builder and its cache, the MCP-Atlas loader, the split, the replay.
@@ -200,7 +201,7 @@ Four setups, all on the same code base:
 ## Steps
 
 0. Branch, worktree and plan. Done 2026-12-12.
-1. Neo4j service, store interface, loader and snapshot.
+1. Neo4j service, store interface, loader and snapshot. Done 2026-12-14 for the corpus snapshot: the in-memory and Neo4j stores pass the same tests against a live Neo4j; a snapshot through the registry API waits for the stack. Data for step 4 is downloaded, pinned to its Hugging Face revision, under `.scratchpad/graph/data/`.
 2. Ontology builder and cache; the model bake-off on 50 tools and 20 skills (well under $1); build our 5,000-tool corpus with the winner and record its hash.
 3. `search_graph` and the gate on our corpora. On the current code, since nothing upstream changed in search. If the gate fails here, stop and look before building more.
 4. Real data: download MCP-Atlas and verified-mcp-tools, build the 5,000-tool registry, split history and test, write the skills, fix the gold skills, split the test queries. Freeze and hash all of it.
