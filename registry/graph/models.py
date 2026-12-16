@@ -13,7 +13,34 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-ONTOLOGY_VERSION: str = "1"
+ONTOLOGY_VERSION: str = "2"
+
+# A fixed list, so the same business area always gets the same node
+# (finding 4: free text gave "hr" and "human resources").
+DomainName = Literal[
+    "finance",
+    "human resources",
+    "it operations",
+    "software development",
+    "data and analytics",
+    "sales",
+    "marketing",
+    "customer support",
+    "legal and compliance",
+    "logistics and supply chain",
+    "healthcare",
+    "science and research",
+    "communication and collaboration",
+    "productivity and documents",
+    "media and entertainment",
+    "maps and travel",
+    "commerce",
+    "real estate",
+    "education",
+    "security",
+    "web and search",
+    "other",
+]
 
 NodeLabel = Literal[
     "Domain",
@@ -113,7 +140,7 @@ class ServerExtraction(_Labelled):
 
     system: str = Field(description="The product this server fronts, such as 'GitHub'")
     capabilities: list[str] = Field(min_length=1, description="Kinds of system, such as 'CRM'")
-    domain: str = Field(description="Business area, such as 'finance'")
+    domain: DomainName = Field(description="Business area, from the fixed list")
     scope: str = Field(default="main", description="main, a region, a unit, sandbox or legacy")
     is_main_instance: bool = True
     tools: list[ToolExtraction]

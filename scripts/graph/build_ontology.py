@@ -27,6 +27,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import get_args
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -44,6 +45,7 @@ from graph.snapshot import (  # noqa: E402
 )
 from registry.graph.models import (  # noqa: E402
     ONTOLOGY_VERSION,
+    DomainName,
     ServerExtraction,
     SkillExtraction,
 )
@@ -55,7 +57,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # 2: thinking off; with it on, gemma4 can spend every token reasoning and answer nothing.
-PROMPT_VERSION: str = "2"
+# 3: tool names fixed by an enum in the schema (finding 5), domains from a fixed list.
+# 4: the domain list is written into the instructions; a schema enum alone gave "other" for all.
+PROMPT_VERSION: str = "4"
 DEFAULT_MODEL: str = "gemma4:12b"
 DEFAULT_OLLAMA_URL: str = "http://127.0.0.1:11434"
 DEFAULT_CACHE_DIR: Path = _REPO_ROOT / ".scratchpad" / "graph" / "cache"
@@ -71,7 +75,7 @@ SERVER_INSTRUCTIONS: str = """You describe one MCP server for a search index.
 Return JSON only, matching the schema.
 - system: the product the server fronts, as its vendor names it (for example "GitHub").
 - capabilities: one to three kinds of system, generic, lower case (for example "crm", "project tracker").
-- domain: the business area, one or two words (for example "finance", "it operations").
+- domain: the business area, exactly one of: {domains}. Use "other" only if none fits.
 - scope: "main" unless the name or description says the server covers one region, business unit,
   sandbox or legacy archive; then that, in a few words. is_main_instance: false for those.
 - tools: one entry per tool listed below, with tool_name exactly as given, in the same order.
@@ -79,7 +83,9 @@ Return JSON only, matching the schema.
   answers, then one to four actions as verb and object ("refund payment", "list open tickets"),
   the business entities it works on ("invoice"), and effect: "writes" if it creates, changes,
   sends or deletes anything, else "reads".
-Use only what the text says. Do not invent tools."""
+Use only what the text says. Do not invent tools.""".format(
+    domains=", ".join(f'"{name}"' for name in get_args(DomainName))
+)
 
 SKILL_INSTRUCTIONS: str = """You describe one agent skill for a search index.
 Return JSON only, matching the schema.
@@ -136,6 +142,22 @@ def cache_key(
     """Return the cache key for one call."""
     material = json.dumps([PROMPT_VERSION, ONTOLOGY_VERSION, model, kind, prompt])
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def server_schema(
+    server: SnapshotServer,
+) -> dict:
+    """The reply schema for one server, with its tool names as the only allowed values.
+
+    Without this the model sometimes tidied names (``get_longevity`` written as
+    ``longevity``) and the reply failed the check every time (finding 5).
+    """
+    schema = ServerExtraction.model_json_schema()
+    names = [tool.name for tool in server.tools]
+    schema["$defs"]["ToolExtraction"]["properties"]["tool_name"]["enum"] = names
+    schema["properties"]["tools"]["minItems"] = len(names)
+    schema["properties"]["tools"]["maxItems"] = len(names)
+    return schema
 
 
 def check_server_reply(
@@ -198,6 +220,7 @@ def _extract(
     prompt: str,
     model_cls: type[BaseModel],
     check: object = None,
+    schema: dict | None = None,
 ) -> tuple[BaseModel, dict]:
     """Return a checked reply, from the cache or the model, and call stats."""
     key = cache_key(client.model, kind, prompt)
@@ -207,7 +230,7 @@ def _extract(
             "cached": True,
             "attempts": 0,
         }
-    schema = model_cls.model_json_schema()
+    schema = schema or model_cls.model_json_schema()
     last_error = ""
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
@@ -247,6 +270,7 @@ def _extract_servers(
                 server_prompt(server),
                 ServerExtraction,
                 check=lambda reply, server=server: check_server_reply(server, reply),
+                schema=server_schema(server),
             )
         except ExtractionError as e:
             failures.append({"kind": "server", "id": server.id, "error": str(e)})

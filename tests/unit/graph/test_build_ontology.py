@@ -105,3 +105,16 @@ class TestBuilder:
         _, stats = _extract_server(client, tmp_path)
         assert stats == {"cached": True, "attempts": 0}
         assert client.calls == 0
+
+    def test_server_schema_allows_only_the_servers_tool_names(self):
+        schema = build_ontology.server_schema(_server())
+        tool_name = schema["$defs"]["ToolExtraction"]["properties"]["tool_name"]
+        assert tool_name["enum"] == ["refund", "get_invoice"]
+        assert schema["properties"]["tools"]["minItems"] == 2
+        assert schema["properties"]["tools"]["maxItems"] == 2
+
+    def test_domain_outside_the_list_is_rejected(self):
+        reply = json.loads(_reply(["refund", "get_invoice"]))
+        reply["domain"] = "billing stuff"
+        with pytest.raises(ValueError):
+            ServerExtraction.model_validate(reply)
