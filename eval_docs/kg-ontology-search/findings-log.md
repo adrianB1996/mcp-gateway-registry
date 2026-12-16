@@ -41,3 +41,19 @@ The larger local model is slower, fails more and scores lower, so `gemma4:12b` s
 ## 6. A constrained schema only helps if the prompt shows the choices (2026-12-16)
 
 Prompt version 3 gave the reply schema each server's tool names as an enum, and domains a fixed list of 22. On the core corpus every one of the 28 servers came back as domain "other": constrained decoding forces a value from the list, but the model never sees the list, so it chose the one value that is always safe. Tool names did not have this problem, since they are already in the prompt. Version 4 writes the domain list into the instructions; the core corpus then got one domain per corpus area (both HR servers "human resources", both legal servers "legal and compliance"), with every other score unchanged: 50 of 50 replies on the first try, 187 of 187 effects, skill-to-tool recall@5 82% (recall@10 94%, one pair lower than version 2). The 5,011-tool registry is being rebuilt with version 4.
+
+## 7. First gate run on the core corpus: graph search side only (2026-12-16)
+
+`scripts/graph/run_gate.py` runs the brain-eval lookups through graph search (`scripts/graph/graph_search.py`: a tool scores on its text, its closest extracted action and its server's context; every weight fixed at 1 before the run) and writes the same report format as `run_retrieval.py`. Extraction: `gemma4:12b`, prompt version 4, labels merged.
+
+| Category | Queries | NDCG@10 | MRR | Hit@1 |
+|---|---|---|---|---|
+| tool-name | 117 | 0.981 | 0.974 | 0.957 |
+| server-purpose | 36 | 0.990 | 0.986 | 0.972 |
+| tool-capability | 36 | 0.911 | 0.900 | 0.833 |
+| near-duplicate | 30 | 0.957 | 0.944 | 0.900 |
+| skill | 33 | 0.991 | 1.000 | 1.000 |
+
+Collision ladder hit@1: 1.00 at level 1, 0.875 at 5, 0.75 at 10.
+
+For orientation only: tool-level search on an earlier version of the same 187-tool corpus (run `2026-12-03-corpus-v2-arm-b`, same query counts) scored NDCG 0.953, 0.889, 0.899, 0.895 and 0.977 in the same order, and 0.95, 0.85, 0.80 on the ladder. That is not a comparison: the corpus version differs, the registry embeds with its own model, and nothing is paired. Graph search looks higher on server purpose and near-duplicates and lower on the collision ladder at level 10. The paired comparison needs tool-level search run live on this corpus, then `compare_runs.py`.
