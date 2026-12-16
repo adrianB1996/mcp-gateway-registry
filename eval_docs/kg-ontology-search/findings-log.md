@@ -37,3 +37,7 @@ Which issues come from the model's size: none of findings 1 to 3 (a setting, the
 | `qwen3:14b` | 26 of 28 | 169 of 171 | 76% (58 pairs) | 93% | 609 s |
 
 The larger local model is slower, fails more and scores lower, so `gemma4:12b` stays the local builder. The API models in the bake-off are still untested.
+
+## 6. A constrained schema only helps if the prompt shows the choices (2026-12-16)
+
+Prompt version 3 gave the reply schema each server's tool names as an enum, and domains a fixed list of 22. On the core corpus every one of the 28 servers came back as domain "other": constrained decoding forces a value from the list, but the model never sees the list, so it chose the one value that is always safe. Tool names did not have this problem, since they are already in the prompt. Version 4 writes the domain list into the instructions; the core corpus then got one domain per corpus area (both HR servers "human resources", both legal servers "legal and compliance"), with every other score unchanged: 50 of 50 replies on the first try, 187 of 187 effects, skill-to-tool recall@5 82% (recall@10 94%, one pair lower than version 2). The 5,011-tool registry is being rebuilt with version 4.
