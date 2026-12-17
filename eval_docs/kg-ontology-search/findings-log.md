@@ -156,3 +156,22 @@ So the part of the graph that earns its place is the server layer (a server's te
 - Graph search names a gold skill in its top 5 for 73% of the 215 tasks that have one; the registry has no MCP-Atlas skills loaded, so this has no tool-level counterpart yet.
 
 So graph search's lead over tool-level search came from learning which tools this team used, and the registry's memory turns the same history into better results than PageRank over usage links does. The diagnostic graph variants (no usage links, no skills, with actions) follow in the next entry.
+
+## 12. What graph search's MCP-Atlas result is made of: the skills carry it (2026-12-17)
+
+Diagnostic variants of finding 11's graph search, on the same 250 test tasks, per-step search:
+
+| Graph search variant | Needed tools in the top 5 | In the top 10 | All in the top 10 |
+|---|---|---|---|
+| As in finding 11 (server context, skills, usage links) | 0.339 | 0.455 | 0.092 |
+| Without usage links | 0.282 | 0.408 | 0.084 |
+| Without skills | 0.161 | 0.213 | 0.008 |
+| With per-tool actions | 0.293 | 0.383 | 0.064 |
+| Tool-level search, for reference | 0.115 | 0.146 | 0.012 |
+
+- **Skills carry most of the gain.** Taking them out drops tools in the top 10 from 0.455 to 0.213 (p < 0.001, 144 tasks worse, 3 better). A skill that matches the step lends its score to the tools it lists, and that brings in tools whose own descriptions do not match the step.
+- **Without skills, graph search is only a little better than tool-level search** (top 5 0.161 against 0.115, p < 0.001), and that includes the usage links.
+- **Usage links add a little** (top 5 +0.057, p < 0.001).
+- **Per-tool actions hurt again**, as in findings 8 to 10 (top 10 -0.073, p < 0.001).
+
+So the useful idea is a skill's link to its tools, not the ontology graph. Both the skills and the usage links come from the history half, as the registry's memory does; the memory alone is still ahead (finding 11). The open question is whether a skill-to-tool boost adds to tool-level search with memory.
