@@ -138,6 +138,15 @@ class GraphSearch:
             )
         return scores
 
+    def _similarities(self, query: str) -> dict[str, float]:
+        vector = _normalized(np.array([self._embed([query])[query]]))[0]
+        return dict(zip(self._labels, (self._matrix @ vector).tolist(), strict=True))
+
+    def score_tools(self, query: str) -> dict[str, float]:
+        """Return every tool's score for one query, by tool id."""
+        sim = self._similarities(query)
+        return self._tool_scores(sim, self._server_context(sim))
+
     def search(
         self,
         query: str,
@@ -146,8 +155,7 @@ class GraphSearch:
     ) -> SimpleNamespace:
         """Return ranked tools, servers and skills for one query."""
         types = set(entity_types or ["mcp_server", "tool", "skill"])
-        vector = _normalized(np.array([self._embed([query])[query]]))[0]
-        sim = dict(zip(self._labels, (self._matrix @ vector).tolist(), strict=True))
+        sim = self._similarities(query)
         context = self._server_context(sim)
         tool_scores = self._tool_scores(sim, context)
         response = SimpleNamespace(tools=[], servers=[], skills=[])
