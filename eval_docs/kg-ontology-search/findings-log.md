@@ -227,3 +227,31 @@ The offline replay of finding 11 was rerun keeping only the latest 500 history r
 - **Capped replay and live memory agree task by task** (+0.003, p 0.55; 4 tasks differ each way). So the live chain rule, which tags a search with its whole chain's calls, costs nothing here; the cap is the whole gap.
 
 So memory forgets everything but a caller's latest 500 searches, here under half of the 1,081 history searches. A busy agent reaches 500 searches in days. Every later run sets the cap above its history's size before it starts, and the cap is a candidate change for the registry: a higher default, or recall by vector search in the database instead of loading the latest records.
+
+## 16. Behind the gateway at 5,000 look-alike tools, neither graph cuts calls to the wrong instance (2026-12-17, rule fixed before the run)
+
+Step 4 of the next-steps plan. The 44 enterprise tasks ran on the look-alike corpus (5,006 tools on 642 servers, 310 of them look-alike copies of the record servers; sha256 `4ecececb...`), three runs per search, the searches taking turns run by run. Every search answered the gateway's own `search_registry` tool:
+
+- **Tool-level search**: the registry's search at `/airegistry-tools`, three fresh callers with no history (the registry learns only when asked, as `BRAIN_LEARN_INTERVAL_SECONDS=0`).
+- **Pruned graph**: a copy of the gateway's MCP server at `/airegistry-tools-graph`, whose registry address is `graph_service.py --mode pruned` (server text and skills, no system, capability or domain).
+- **Full graph**: the same at `/airegistry-tools-graph-full`, `--mode full` (adds system, capability and domain, with the main-instance rule).
+
+The graph answers follow the registry's result split (the limit spent on servers and skills with the 60% per-type cap, and max(3, ceil(0.6 x limit)) tools), so the agent gets the same counts from either search. Neither graph learns in this step.
+
+Each task's mean over its three runs, against tool-level search (paired bootstrap and sign-flip, 44 tasks):
+
+| Measure | Tool-level search | Pruned graph | Full graph |
+|---|---|---|---|
+| Runs calling a look-alike copy | 0.250 | 0.341 (+0.091, p 0.32) | 0.227 (-0.023, p 0.85) |
+| Completed | 0.076 | 0.053 (p 0.69) | 0.053 (p 0.72) |
+| Model turns | 7.19 | 7.36 | 6.74 (p 0.21) |
+| Searches | 2.27 | 2.34 | 2.32 |
+| Seconds | 19.2 | 20.1 | 19.4 |
+
+Completion per run was 0.114, 0.045 and 0.068 for tool-level search, 0.068, 0.023 and 0.068 for the pruned graph, and 0.045, 0.045 and 0.068 for the full graph. Clean completion (no unrequested writes) matched completion in every run.
+
+- **The full graph does not clearly cut wrong-instance calls** (-0.023, 95% interval -0.189 to +0.144). By the rule set before the run, the pruned graph goes on to AppWorld.
+- **No search differs clearly on any measure.** At 5,000 tools the local model completes few tasks with any search, so this test has little power.
+- **A graph search takes longer**: about 1.3 s at the service against about 0.5 s for the registry, mostly embedding the query on the CPU. Per task the difference is within noise.
+
+Two setup facts for later runs. The auth server relays a caller's token only to the built-in gateway server (`_INTERNAL_INGRESS_RELAY_SERVERS`), by design, so a gateway copy searches with the gateway's own M2M client and `graph_service.py --caller` names the learning caller; each graph setup gets one caller. And the registry's SSRF guard blocks container names it does not know, so each copy is published on a host loopback port and registered at `host.docker.internal`, which the allowlist already holds; the guard was not changed.
