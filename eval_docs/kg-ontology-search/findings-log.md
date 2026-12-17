@@ -212,3 +212,18 @@ Needed tools in the top 10, per-step search:
 - **Live memory is below the offline replay** (recall at 10 0.408 against 0.515). The registry recalls only a caller's latest 500 records (`brain_max_records`), and this caller holds 1,081, so the earlier half of history is never seen. The live chain rule also tags each search with the calls of its whole chain rather than its own step.
 
 So the registry already has what graph search adds: skills linked to their tools. Showing the top skill's tools next to the memory's tools, without any ontology graph, does better than graph search on this test. The 500-record cap is worth a look for callers with long histories.
+
+## 15. The registry's 500-record recall cap explains the whole gap between live and replayed memory (2026-12-17, fixed before the run)
+
+The offline replay of finding 11 was rerun keeping only the latest 500 history records (`atlas_memory.py --max-records 500`), as the registry's `brain_max_records` default does. Needed tools in the top 10, per-step search, test tasks:
+
+| Memory | Top 10 | Top 5 | All in top 10 |
+|---|---|---|---|
+| Replayed, all 1,081 records | 0.515 | 0.429 | 0.188 |
+| Replayed, latest 500 | 0.405 | 0.339 | 0.104 |
+| Live (finding 14) | 0.408 | 0.345 | 0.104 |
+
+- **The cap costs 0.110 on the top 10** (95% interval -0.145 to -0.077, p < 0.001; 67 tasks worse, 15 better).
+- **Capped replay and live memory agree task by task** (+0.003, p 0.55; 4 tasks differ each way). So the live chain rule, which tags a search with its whole chain's calls, costs nothing here; the cap is the whole gap.
+
+So memory forgets everything but a caller's latest 500 searches, here under half of the 1,081 history searches. A busy agent reaches 500 searches in days. Every later run sets the cap above its history's size before it starts, and the cap is a candidate change for the registry: a higher default, or recall by vector search in the database instead of loading the latest records.

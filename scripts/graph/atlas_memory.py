@@ -160,6 +160,13 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--tasks", type=Path, default=ATLAS_DIR / "tasks.json")
     parser.add_argument("--steps", type=Path, default=ATLAS_DIR / "steps.json")
+    parser.add_argument(
+        "--max-records",
+        type=int,
+        default=0,
+        help="Keep only the latest N history records, as the registry's brain_max_records "
+        "does (default: 0, keep all)",
+    )
     args = parser.parse_args()
 
     tasks = json.loads(args.tasks.read_text(encoding="utf-8"))["tasks"]
@@ -172,6 +179,8 @@ def main() -> int:
     vectors = embed(sorted(texts))
     history = [task for task in tasks if task["split"] == "history"]
     records = history_records(history, steps, vectors)
+    if args.max_records:
+        records = records[-args.max_records :]
     logger.info(f"{len(records)} past searches from {len(history)} history tasks")
     results = {}
     for task in tasks:
