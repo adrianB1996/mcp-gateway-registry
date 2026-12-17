@@ -303,58 +303,35 @@ After findings 8 to 10, this tests SING's own setting: real multi-step requests 
 
 Live setup notes, before any test search: the 26 skills are registered from a skills-only branch of the fork (`eval/mcp-atlas-skills`); read back through the registry's API they match graph search's skill file exactly, so graph search's run already uses the registry's skills. The 22 skills and 36 servers of the earlier eval are switched off for the test; the gateway's own server (`/airegistry-tools`) stays on, as `search_registry` needs it, so searches see 526 servers.
 
-## Task completion test for graph search (planned 2026-12-17, before any run)
+## Next steps after finding 14 (planned 2026-12-17, before any run)
 
-Findings 11 to 14 measured only whether the right tools were shown. Graph search was meant to help agents finish tasks, and the earlier eval found that better retrieval did not raise completion (knowledge-graph-search findings 26 and 32). This test measures what an agent does with each search, fully on this machine: no API keys, no live services, local models only.
+Findings 11 to 14 measured only whether the right tools were shown, on skills written from the history tasks. The steps below check that gain with realistic skills, test the full ontology fairly, and then measure what matters: whether agents finish tasks.
 
-### What counts as success
+### Rules for every step
 
-The task's real end state, checked by the benchmark's own tests. Calling the right tools, or calling them with valid arguments, is not success. MCP-Atlas stays a retrieval test, since its fake servers cannot show whether a task was done.
+- Local only: no API keys, no live services, local models for agents.
+- Success is the task's real end state, checked by the benchmark's own tests. Calling the right tools, or with valid arguments, is not success.
+- Agent runs report completion, time per task, searches per task, tool calls and tokens.
+- Skills are written from tool or API documentation only, never from tasks, and frozen before the first run.
+- Paired bootstrap (10,000) and sign-flip (20,000), seed 20261217; clear only when both agree and, for agent runs, beyond the run-to-run noise of about 0.02 to 0.03.
+- Each step's test is fixed in this file before it runs; each result becomes a finding.
 
-### Benchmarks looked at
+### Steps
 
-| Benchmark | Fit | Decision |
-|---|---|---|
-| AppWorld (StonyBrookNLP) | 9 simulated apps, 457 APIs, 750 tasks; success is checked by tests on the apps' final database state, including damage to things the task did not ask for; runs and scores locally; ships an MCP server; code Apache-2.0 | Primary |
-| MCP-Universe | Outcome-checked, but every domain except 3D design calls live services or needs keys | Out (external resources) |
-| tau2-bench | MIT; 50 tasks per domain; a model plays the user and model judges check replies (hosted models by default); a handful of tools per domain, so search barely matters | Reserve only |
-| This repository's corpus tasks | Ready now; "completed" means every expected tool was called, a stand-in, not an outcome | Secondary, labelled as a stand-in |
+1. **Memory cap (hours, offline).** Rerun `atlas_memory.py` with only the latest 500 history records per caller. If it falls to about the live score (0.408), the cap explains finding 14's gap; then rerun the live test with `BRAIN_MAX_RECORDS` above 1,081.
+2. **Realistic skills on MCP-Atlas (hours, offline).** Replace the 26 skills with (a) skills a local model writes from each server's tool descriptions only and (b) the 26 with a third of their tools dropped and unrelated tools added. Rerun graph search and memory plus top skill; tool-level search and memory alone are unchanged baselines. Reported for all tasks and both overlap groups.
+3. **Main-instance rule (code).** Build the ontology's "prefer the main instance unless the query names a scope" step, which finding 10's look-alike losses point to.
+4. **Full ontology against the pruned graph (a day).** On the 5,000-tool look-alike corpus, with new lookups written before the run (finding 10's were used twice for diagnosis): tool-level search, pruned graph (server context and skills), and full graph (server, system, capability, domain, scope with the main-instance rule, skills; no per-tool actions, which hurt in findings 8 to 10 and 12).
+5. **Serve graph search to agents (code).** A search tool behind the gateway with the same name, response shape and result count as `search_registry`, for the pruned and the full graph.
+6. **Stage 0 agent runs on this repository's corpus (1 to 2 days).** The long cross-server flows of the earlier eval's finding 54: tool-level search, with memory, pruned graph, full graph. Scored by tool coverage and clean completion, a stand-in, so it cannot decide alone.
+7. **AppWorld setup (needs approval to download).** Check its licence (including the encrypted bundles), size, offline use and Docker support first; install in Docker. Register its 9 apps (457 APIs) among the 525 real servers. Skills from its API docs by a local model. Its data is never posted: no task text, API output or agent log in any commit, only task ids and totals.
+8. **AppWorld pilot (half a day).** 20 dev tasks with tool-level search. If `gemma4:12b` completes under 10%, try `ministral-3:8b`; if no local model reaches 10%, stop and report. The pilot's time per task fixes the repeats (2 or 3), written here before step 10.
+9. **AppWorld history.** Train and dev tasks run by the memory caller; the same calls build graph search's usage links.
+10. **AppWorld test (about 3 days).** `test_normal`, the four searches of step 6, scored by AppWorld's own end-state tests, plus completion without collateral damage and completion on tasks using two or more apps.
+11. **Decide.**
+    - The graph (pruned or full) is kept only if it beats tool-level search with memory on AppWorld completion without clearly more time or searches.
+    - If skills help but the graph does not beat memory, build the skill-to-tool boost into the registry's search (memory, then the top skill's tools, then tool results) and run it as one more AppWorld search.
+    - Otherwise the graph is dropped.
+12. **Write up and restore.** Findings, a short summary for the merge request, the registry returned to its state before each step.
 
-AppWorld checks to make before install: the licence of its encrypted bundles, the download size, that it runs offline, Windows or Docker support, the split sizes, and that its MCP server can serve one task's world at a time. Its data must not be posted in plain text, so no task text, API output or agent log goes into any commit; findings report task ids and totals only.
-
-### Setup
-
-- **Registry:** AppWorld's apps registered as MCP servers among the 525 real servers of the MCP-Atlas test (served by the fake servers), so search must pick the right app's API out of about 5,500 tools, some from look-alike real products.
-- **Agent:** the eval's gateway agent, which can only reach tools through `search_registry` and the gateway; no tools are pre-connected. Model `gemma4:12b` (finding 44 of the earlier eval), with `ministral-3:8b` as the fallback.
-- **Splits:** AppWorld's train and dev tasks are the history: the memory caller runs them, and graph search's usage links are built from the same run's calls. `test_normal` is the test.
-- **Skills:** written by a local model from each app's API documentation only, before any task is seen, and frozen before the first run. They are registered for every search, so all searches see the same skills.
-
-### Searches compared
-
-1. Tool-level search, as the registry runs it today.
-2. Tool-level search with memory (`worked_before`), learned by the registry from the history run.
-3. Graph search: tool text with server context, the skills' boost to their tools, and usage links from the history run (finding 12's best version), served to the agent under the same tool name and response shape as `search_registry`, with the same number of results.
-
-Memory plus the top skill's tools (finding 14) is added as a fourth only if the registry change it needs is built first.
-
-### Measures
-
-- **Primary:** task completion by AppWorld's own tests on `test_normal`.
-- **Secondary:** time per task, searches per task, tool calls and tokens per task, completion without collateral damage, and completion on tasks that use two or more apps.
-- **Statistics:** each task's mean over repeats, paired across searches; paired bootstrap (10,000) and sign-flip (20,000), seed 20261217; a difference is clear only when both agree, and only beyond the eval's run-to-run noise of about 0.02 to 0.03.
-
-### Pilot, before the full runs
-
-20 dev tasks with tool-level search:
-- If `gemma4:12b` completes under 10% of them, try `ministral-3:8b`. If no local model reaches 10%, stop and report: AppWorld then cannot separate the searches on this machine.
-- The pilot's time per task fixes the number of repeats (2 or 3) so the full run fits in about 3 days. That choice is written here before the full run starts.
-
-### Decision rule
-
-- Graph search earns a place only if it beats tool-level search with memory on completion (clear by both tests) without clearly more time or searches.
-- If it beats tool-level search but not memory, the useful part (skills linked to their tools) goes into the registry's search instead, and the ontology graph is dropped.
-- If neither holds, graph search is dropped.
-
-### Stage 0, while AppWorld is set up
-
-The same three searches on this repository's corpus tasks (the long cross-server flows of the earlier eval's finding 54), scored by tool coverage and clean completion, plus time and searches. Reported as a stand-in measure; it cannot decide the question alone.
+tau2-bench stays in reserve (a model plays the user, and few tools per domain). MCP-Universe is out (live services and keys).
