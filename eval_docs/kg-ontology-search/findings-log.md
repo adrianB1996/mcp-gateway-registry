@@ -57,3 +57,32 @@ Prompt version 3 gave the reply schema each server's tool names as an enum, and 
 Collision ladder hit@1: 1.00 at level 1, 0.875 at 5, 0.75 at 10.
 
 For orientation only: tool-level search on an earlier version of the same 187-tool corpus (run `2026-12-03-corpus-v2-arm-b`, same query counts) scored NDCG 0.953, 0.889, 0.899, 0.895 and 0.977 in the same order, and 0.95, 0.85, 0.80 on the ladder. That is not a comparison: the corpus version differs, the registry embeds with its own model, and nothing is paired. Graph search looks higher on server purpose and near-duplicates and lower on the collision ladder at level 10. The paired comparison needs tool-level search run live on this corpus, then `compare_runs.py`.
+
+## 8. The gate on the core corpus: graph search does not beat tool-level search, and its gains come from the embedding model (2026-12-17)
+
+Tool-level search ran live on the same corpus (SHA-256 `304bdacc...`, all 28 servers checked field by field against the registry), retrieval only, run `2026-12-17-gate-core-tool-level` in the brain-eval runs folder. The brain was on, but it only adds fields to a search response and does not change the ranking. Paired against graph search (finding 7) on 252 lookups:
+
+| Category | n | Tool-level NDCG | Graph NDCG | Difference (95% interval) | Sign-flip p, Holm |
+|---|---|---|---|---|---|
+| all | 252 | 0.960 | 0.971 | +0.011 (-0.007 to +0.029) | 0.25 |
+| server-purpose | 36 | 0.892 | 0.990 | +0.098 (+0.036 to +0.160) | 0.050 |
+| near-duplicate | 30 | 0.891 | 0.957 | +0.066 (-0.002 to +0.156) | 0.33 |
+| skill | 33 | 0.977 | 0.991 | +0.015 (-0.015 to +0.048) | 0.50 |
+| tool-capability | 36 | 0.954 | 0.911 | -0.043 (-0.099 to +0.010) | 0.33 |
+| tool-name | 117 | 0.996 | 0.981 | -0.015 (-0.030 to -0.003) | 0.26 |
+
+Collision ladder hit@1 at level 10: tool-level 0.85, graph 0.75. The gate is not passed: overall there is no clear difference, and the one category that improves (server purpose) is only borderline once both tests are required.
+
+Diagnosis, run afterwards on the same lookups by switching the score's parts off (so these numbers explain the result and are not a result):
+
+| Variant | near-dup | server-purpose | skill | tool-capability | tool-name | ladder at 10 |
+|---|---|---|---|---|---|---|
+| tool-level search (MiniLM) | 0.891 | 0.892 | 0.977 | 0.954 | 0.996 | 0.85 |
+| text only (nomic, no graph) | 0.955 | 0.980 | 0.991 | 0.971 | 0.992 | 0.08 |
+| text and actions | 0.914 | 0.990 | 0.991 | 0.905 | 0.977 | 0.08 |
+| text and server context | 0.970 | 0.976 | 0.991 | 0.934 | 0.991 | 0.78 |
+| full graph search | 0.957 | 0.990 | 0.991 | 0.911 | 0.981 | 0.75 |
+
+Three things follow. The gains in server purpose and near-duplicates come from embedding each tool's own text with `nomic-embed-text` instead of the registry's `all-MiniLM-L6-v2`; no graph is needed for them. The extracted actions make tool ranking worse: they are short paraphrases ("cancel invoice", "get invoice") that match sibling tools of the right server as well as the right one, so the right server is found and the wrong tool in it comes first. Server context is what separates look-alike copies (ladder 0.08 to 0.78), but tool-level search already does that a little better.
+
+The core corpus has well-written descriptions and single-tool lookups, which is the setting where SING's gains were smallest. Whether a graph helps on terse real descriptions and multi-step tasks (MCP-Atlas) is still open; any new scoring must be fixed before it sees those tasks.
