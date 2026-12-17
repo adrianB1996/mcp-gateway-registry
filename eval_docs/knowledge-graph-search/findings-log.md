@@ -819,3 +819,20 @@ Arm C is ahead in each pair of runs. Arm B falls from round 1 to round 3 because
 - **So what**: the decision's main conclusions stand: memory lifts completion on repeated long workflows (three tests, each p below 0.01), and tool-level search picks more of the needed tools at 5,000 tools (p 0.010) and across four tests (pooled +0.034, +0.014 to +0.054), without calling more tools. Two claims do not: the skill-link completion gain at 5,000 tools ([finding 65](#65-at-5000-tools-with-look-alike-copies-a-quarter-of-task-runs-call-the-wrong-instance-and-none-of-them-complete)) and the `search_registry` change's selection gain with tool-level search at 5,000 tools (finding 66), which is now a lead, not a result. A clear result needs more than an interval that excludes zero when few tasks differ or many comparisons are made.
 - **Action**: added update notes to findings 65 and 66 and corrected the design doc. Harness changes for the eval merge request, in `merge-requests-plan.md`: report a sign-flip p and the number of differing tasks with every interval, and call a result clear only when both agree; resample runs as well as tasks when an arm has several runs; fix the comparisons of a decision before scoring and report Holm-adjusted p for them; interleave arms and keep one registry load per comparison, recording the servers the scan switched off on each run page; report calls per task and precision next to needed tools called; rerun this false-alarm check after each harness change.
 - **Status**: open until those harness changes land.
+
+## 68. A larger embedding model may beat today's tool-level search on the core corpus, with no graph
+
+- **Found**: while testing ontology graph search against tool-level search on the core corpus (branch `feat/kg-ontology-search`, its findings 7 and 8), the graph search was built with Ollama's `nomic-embed-text` (768 dimensions), because that model was already used to merge labels while building the graph. The registry's tool-level search uses `all-MiniLM-L6-v2` (384 dimensions). The two searches therefore differed in the embedding model as well as in the graph, so the first comparison could not say which of the two caused a difference. Switching the graph's parts off showed that embedding only each tool's own `name: description` with `nomic-embed-text`, ranked by cosine and nothing else, scores as well as or better than tool-level search on every lookup category except look-alike copies (NDCG@10, 252 lookups):
+
+| Category | n | Tool-level search (MiniLM) | Tool text only (nomic) |
+|---|---|---|---|
+| tool-name | 117 | 0.996 | 0.992 |
+| server-purpose | 36 | 0.892 | 0.980 |
+| tool-capability | 36 | 0.954 | 0.971 |
+| near-duplicate | 30 | 0.891 | 0.955 |
+| skill | 33 | 0.977 | 0.991 |
+
+  Collision ladder hit@1 at level 10: tool-level search 0.85, tool text only 0.08, since text alone cannot tell look-alike copies apart.
+- **So what**: a lead, not a result. These are the test lookups; the text-only variant was a diagnosis run, not a design fixed in advance; and the registry embeds more than the tool's own text (parameter names, server name and description) and adds a keyword score, so a model swap inside the registry may behave differently. Every comparison of a new search against tool-level search must use the same embedding model, or report the embedding model as a separate arm.
+- **Action**: rerun graph search with `all-MiniLM-L6-v2` (copied from the registry image) so the graph is the only difference; test `nomic-embed-text` inside the registry's tool-level search as its own paired run on the core corpus and at 5,000 tools.
+- **Status**: open.
