@@ -267,3 +267,28 @@ Of the 256 knowledge-work SKILL.md files, 3 name exact MCP tool ids, 55 name a c
 ### Other MCP datasets
 
 MCP-Zero (308 servers, 2,797 tools, April 2025, no JSON schemas); MCPToolBench++ (1,509 tasks, 87 tools, records similar tools across servers, licence unstated); MCP-Bench (28 servers, synthesized tasks, needs API keys); MCP-Universe (206 tasks); LiveMCPBench (70 servers, 527 tools).
+
+## The MCP-Atlas test, fixed before scoring (2026-12-17)
+
+After findings 8 to 10, this tests SING's own setting: real multi-step requests on a real registry, with links learned from past use.
+
+**Data.**
+- Registry: the 5,011-tool real registry (525 servers: the 36 MCP-Atlas servers, real look-alikes, real filler), extraction prompt version 4.
+- Tasks: MCP-Atlas split by `scripts/graph/atlas_tasks.py` (seed 20261217) into 250 history and 250 test tasks, file SHA-256 `71a3f79a...`. Gold tools: the distinct tools each reference trajectory calls (2 to 8, median 4).
+- Queries: the user's request as written, and its steps. `scripts/graph/split_steps.py` has `gemma4:12b` split each request into 1 to 8 plain-language steps from the request alone (no tool, server or skill names). Both searches get the same steps.
+- Skills: 26 written by Claude from the history half only (prompts and tool sequences), each with its tool list, as a team would keep them. A skill is gold for a task when at least two of the task's gold tools are among its tools, or one when it has two tools or fewer; a 30-task hand check follows.
+
+**Searches.** Both embed with `all-MiniLM-L6-v2`.
+1. Tool-level search: the registry's search, run live, no memory.
+2. Graph search, SING's method with what findings 8 to 10 taught:
+   - per step: tool text + server context (as in finding 7), no per-tool actions;
+   - skills: a skill's score (its text against the step) is added to the tools it lists;
+   - usage links from the history half: tools called in the same task, and one after the other, weighted by count. Personalized PageRank (restart 0.15, 30 iterations) from the step's top 10 tools, weighted by score; its result, scaled to a maximum of 1, is added at weight 0.5.
+   - Variants for diagnosis only: without usage links, without skills, with per-tool actions.
+- Each step returns 10 tools; the steps' lists are merged round-robin, without repeats, to one ranked list.
+
+**Primary measure.** Full recall at 10 on the 250 test tasks: whether every gold tool is in the merged top 10 (strict: the MCP-Atlas tool itself, not a look-alike). Graph search against tool-level search, paired bootstrap and sign-flip; clear only if both agree.
+
+**Secondary.** Mean tool recall at 5 and at 10; the same on the whole request as one query; server recall at 5; skill recall at 5 on tasks with a gold skill.
+
+**Not in this test.** Tool-level search with memory replayed on the history half (setup 2) runs only if graph search wins, since graph search uses the history and tool-level search does not.
