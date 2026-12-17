@@ -192,3 +192,23 @@ MCP-Atlas repeats itself: 56 of the 250 test tasks call exactly the tool set of 
 - On the other 154, graph search is a little ahead: +0.059, interval +0.004 to +0.115, p 0.039. Both tests agree, but the split was chosen after the fact, so this is a lead to confirm, not a result.
 
 So memory is strongest where a team repeats a task it has done before, and skills linked to their tools help most on tasks that are new. The live test (next) reports both groups, fixed in the plan before it runs.
+
+## 14. Live through the gateway: the registry's memory plus its top skill beats graph search on new and repeated tasks (2026-12-17, groups fixed before the run)
+
+The live test ran MCP-Atlas through the real gateway. The registry held the 525 real servers (5,011 tools), the gateway's own tool server and the 26 skills; the skills read back from the registry match graph search's skills exactly. A clean caller made the 250 history tasks (1,217 tool calls, all answered by fake servers), the registry learned from its audit log (1,019 of 1,081 searches matched to calls), then the 250 test tasks were searched with no calls. Tool-level search scores exactly as offline (recall at 5 0.115), so the setup matches.
+
+Needed tools in the top 10, per-step search:
+
+| Closest history task's overlap | Tasks | Tool-level search | With memory | Memory plus top skill | Graph search |
+|---|---|---|---|---|---|
+| All | 250 | 0.146 | 0.408 | 0.615 | 0.455 |
+| Below 0.8 | 154 | 0.174 | 0.332 | 0.570 | 0.495 |
+| 0.8 or more | 96 | 0.100 | 0.530 | 0.687 | 0.392 |
+
+"Memory plus top skill" shows what an agent sees: the memory's tools, then the tools of the top skill the registry's skill search returns, then tool-level results.
+
+- **Finding 13's lead holds, now fixed before the run.** On tasks below 0.8, graph search beats memory alone: +0.163, 95% interval +0.109 to +0.215, p < 0.001. On repeated tasks memory alone wins: -0.138 for graph search, p 0.002.
+- **Memory plus the top skill beats graph search overall** (+0.160, interval +0.120 to +0.201, p < 0.001) and on both groups: +0.075 on tasks below 0.8 (p < 0.001) and +0.296 on repeated tasks (p < 0.001). Recall at 5 on tasks below 0.8 is not clearly different (+0.029, p 0.22).
+- **Live memory is below the offline replay** (recall at 10 0.408 against 0.515). The registry recalls only a caller's latest 500 records (`brain_max_records`), and this caller holds 1,081, so the earlier half of history is never seen. The live chain rule also tags each search with the calls of its whole chain rather than its own step.
+
+So the registry already has what graph search adds: skills linked to their tools. Showing the top skill's tools next to the memory's tools, without any ontology graph, does better than graph search on this test. The 500-record cap is worth a look for callers with long histories.
