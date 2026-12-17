@@ -86,3 +86,20 @@ Diagnosis, run afterwards on the same lookups by switching the score's parts off
 Three things follow. The gains in server purpose and near-duplicates come from embedding each tool's own text with `nomic-embed-text` instead of the registry's `all-MiniLM-L6-v2`; no graph is needed for them. The extracted actions make tool ranking worse: they are short paraphrases ("cancel invoice", "get invoice") that match sibling tools of the right server as well as the right one, so the right server is found and the wrong tool in it comes first. Server context is what separates look-alike copies (ladder 0.08 to 0.78), but tool-level search already does that a little better.
 
 The core corpus has well-written descriptions and single-tool lookups, which is the setting where SING's gains were smallest. Whether a graph helps on terse real descriptions and multi-step tasks (MCP-Atlas) is still open; any new scoring must be fixed before it sees those tasks.
+
+## 9. Like for like on the core corpus: with the registry's embedding model, graph search ties tool-level search overall and finds servers better (2026-12-17)
+
+Finding 8 compared graph search embedded with `nomic-embed-text` against tool-level search embedded with `all-MiniLM-L6-v2`, so the embedding model was a second difference (recorded as finding 68 in the tool search log). Graph search was rerun with `all-MiniLM-L6-v2`, copied out of the registry image, with everything else unchanged and fixed before the run. Paired on the same 252 lookups (NDCG@10; sign-flip p with Holm across the five categories):
+
+| Category | n | Tool-level | Graph (MiniLM) | Difference (95% interval) | Sign-flip p, Holm |
+|---|---|---|---|---|---|
+| all | 252 | 0.960 | 0.961 | +0.001 (-0.015 to +0.017) | 0.87 |
+| server-purpose | 36 | 0.892 | 0.972 | +0.080 (+0.027 to +0.140) | 0.042 |
+| near-duplicate | 30 | 0.891 | 0.919 | +0.028 (+0.004 to +0.064) | 0.26 |
+| skill | 33 | 0.977 | 0.974 | -0.003 (-0.054 to +0.045) | 1.00 |
+| tool-capability | 36 | 0.954 | 0.923 | -0.031 (-0.088 to +0.022) | 0.74 |
+| tool-name | 117 | 0.996 | 0.977 | -0.019 (-0.036 to -0.003) | 0.26 |
+
+Collision ladder hit@1 at level 10: tool-level 0.85, graph 0.80. Server purpose is the one clear result (both tests agree, and on hit@1 too, Holm 0.042). The rest is a tie. Switching the score's parts off with MiniLM tells the same story as with nomic: text alone finds servers well (0.972) but cannot separate look-alike copies (ladder 0.08); server context brings the ladder to 0.85; the extracted actions lower tool-capability (0.943 to 0.911 when added to text alone).
+
+So on a small corpus with well-written descriptions the graph adds server finding and nothing else. The open question is scale, where tool-level search loses the right copy among look-alikes; the 5,000-tool gate on the same lookups is running.
