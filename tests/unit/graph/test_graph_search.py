@@ -88,3 +88,79 @@ class TestGraphSearch:
         response = _search().search("refund", ["skill"], 5)
         assert [s.path for s in response.skills] == ["/skills/refunds"]
         assert response.tools == [] and response.servers == []
+
+
+def _copy_inputs() -> tuple[Snapshot, dict]:
+    main = SnapshotServer(
+        id="/ledger",
+        name="ledger",
+        title="Ledger",
+        description="General ledger.",
+        tags=[],
+        tools=[
+            SnapshotTool(id="/ledger/refund", name="refund", description="Refund.", input_schema={})
+        ],
+    )
+    copy = SnapshotServer(
+        id="/ledger-emea",
+        name="ledger-emea",
+        title="Ledger EMEA",
+        description="Refund payment ledger for EMEA.",
+        tags=[],
+        tools=[
+            SnapshotTool(
+                id="/ledger-emea/refund", name="refund", description="Refund.", input_schema={}
+            )
+        ],
+    )
+    tools = [{"tool_name": "refund", "actions": ["refund payment"]}]
+    extraction = {
+        "servers": {
+            "/ledger": {
+                "system": "Ledger",
+                "domain": "finance",
+                "capabilities": [],
+                "scope": "main",
+                "is_main_instance": True,
+                "tools": tools,
+            },
+            "/ledger-emea": {
+                "system": "Ledger",
+                "domain": "finance",
+                "capabilities": [],
+                "scope": "EMEA region",
+                "is_main_instance": False,
+                "tools": tools,
+            },
+        },
+        "skills": {},
+    }
+    return Snapshot(source="test", servers=[main, copy], skills=[]), extraction
+
+
+def _copies(
+    scope_rule: bool,
+) -> GraphSearch:
+    snapshot, extraction = _copy_inputs()
+    return GraphSearch(snapshot, extraction, _embed, scope_rule=scope_rule)
+
+
+class TestScopeRule:
+    """Prefer the main instance unless the query names a scope."""
+
+    def test_without_the_rule_the_better_described_copy_wins(self):
+        scores = _copies(scope_rule=False).score_tools("refund payment")
+        assert scores["/ledger-emea/refund"] > scores["/ledger/refund"]
+
+    def test_the_rule_puts_the_main_instance_first(self):
+        scores = _copies(scope_rule=True).score_tools("refund payment")
+        assert scores["/ledger/refund"] > scores["/ledger-emea/refund"]
+
+    def test_naming_the_scope_lets_the_copy_win(self):
+        scores = _copies(scope_rule=True).score_tools("refund payment for emea")
+        assert scores["/ledger-emea/refund"] > scores["/ledger/refund"]
+
+    def test_pruned_graph_ignores_extracted_concepts(self):
+        snapshot, extraction = _copy_inputs()
+        search = GraphSearch(snapshot, extraction, _embed, use_concepts=False)
+        assert all(server.concepts == [] for server in search.servers.values())

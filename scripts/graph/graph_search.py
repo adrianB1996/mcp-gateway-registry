@@ -15,8 +15,19 @@ lookups are the test and must not be tuned on:
 
 All vectors come from the local embedding model through Ollama and are cached.
 Graph walks beyond one hop (Personalized PageRank, learned use cases) come later.
+
+Two switches, fixed per run (plan, next steps 2 and 3):
+
+- ``use_concepts``: the full graph adds a server's extracted system,
+  capabilities and domain to its context; the pruned graph uses the server's
+  own text only.
+- ``scope_rule``: prefer the main instance unless the query names a scope. A
+  tool on a copy that is not the main instance (a region, a business unit, a
+  sandbox, a legacy archive) never outranks the same tool on its system's main
+  instance, unless the query names the copy's scope.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -30,6 +41,12 @@ Embed = Callable[[list[str]], dict[str, list[float]]]
 WEIGHT_TEXT: float = 1.0
 WEIGHT_ACTION: float = 1.0
 WEIGHT_CONTEXT: float = 1.0
+# A copy is placed just below its main instance, never by a tuned margin.
+SCOPE_MARGIN: float = 1e-6
+SCOPE_STOPWORDS: frozenset[str] = frozenset(
+    {"the", "and", "for", "only", "main", "instance", "copy", "server", "data"}
+)
+_WORD = re.compile(r"[a-z0-9]+")
 
 
 def _best(
@@ -60,6 +77,21 @@ class _ServerEntry:
     server_id: str
     text: str
     concepts: list[str] = field(default_factory=list)
+    system: str = ""
+    is_main: bool = True
+    scope_words: frozenset[str] = frozenset()
+
+
+def _words(
+    text: str,
+) -> set[str]:
+    return set(_WORD.findall(text.lower()))
+
+
+def _scope_words(
+    scope: str,
+) -> frozenset[str]:
+    return frozenset(w for w in _words(scope) if len(w) >= 3 and w not in SCOPE_STOPWORDS)
 
 
 @dataclass
@@ -77,8 +109,12 @@ class GraphSearch:
         snapshot: Snapshot,
         extraction: dict,
         embed: Embed,
+        use_concepts: bool = True,
+        scope_rule: bool = False,
     ) -> None:
         self._embed = embed
+        self._use_concepts = use_concepts
+        self._scope_rule = scope_rule
         self.tools: list[_ToolEntry] = []
         self.servers: dict[str, _ServerEntry] = {}
         self.skills: list[_SkillEntry] = []
@@ -87,8 +123,17 @@ class GraphSearch:
             if found is None:
                 continue
             concepts = [found["system"].lower(), found["domain"], *found["capabilities"]]
+            if not use_concepts:
+                concepts = []
             text = f"{server.title}: {server.description}"
-            self.servers[server.id] = _ServerEntry(server.id, text, concepts)
+            self.servers[server.id] = _ServerEntry(
+                server.id,
+                text,
+                concepts,
+                system=found["system"].lower(),
+                is_main=bool(found.get("is_main_instance", True)),
+                scope_words=_scope_words(str(found.get("scope", ""))),
+            )
             by_name = {tool["tool_name"]: tool for tool in found["tools"]}
             for tool in server.tools:
                 self.tools.append(
@@ -128,6 +173,23 @@ class GraphSearch:
             context[server.server_id] = sim[server.text] + _best(server.concepts, sim)
         return context
 
+    def _apply_scope_rule(self, scores: dict[str, float], query: str) -> dict[str, float]:
+        """Keep each copy just below its main instance's same tool unless its scope is named."""
+        named = _words(query)
+        mains: dict[tuple[str, str], float] = {}
+        for tool in self.tools:
+            server = self.servers[tool.server_id]
+            if server.is_main and server.system:
+                key = (server.system, tool.name)
+                mains[key] = max(mains.get(key, float("-inf")), scores[tool.tool_id])
+        for tool in self.tools:
+            server = self.servers[tool.server_id]
+            key = (server.system, tool.name)
+            if server.is_main or key not in mains or server.scope_words & named:
+                continue
+            scores[tool.tool_id] = min(scores[tool.tool_id], mains[key] - SCOPE_MARGIN)
+        return scores
+
     def _tool_scores(self, sim: dict[str, float], context: dict[str, float]) -> dict[str, float]:
         scores = {}
         for tool in self.tools:
@@ -145,7 +207,8 @@ class GraphSearch:
     def score_tools(self, query: str) -> dict[str, float]:
         """Return every tool's score for one query, by tool id."""
         sim = self._similarities(query)
-        return self._tool_scores(sim, self._server_context(sim))
+        scores = self._tool_scores(sim, self._server_context(sim))
+        return self._apply_scope_rule(scores, query) if self._scope_rule else scores
 
     def search(
         self,
@@ -158,6 +221,8 @@ class GraphSearch:
         sim = self._similarities(query)
         context = self._server_context(sim)
         tool_scores = self._tool_scores(sim, context)
+        if self._scope_rule:
+            tool_scores = self._apply_scope_rule(tool_scores, query)
         response = SimpleNamespace(tools=[], servers=[], skills=[])
         if "tool" in types:
             by_id = {tool.tool_id: tool for tool in self.tools}
