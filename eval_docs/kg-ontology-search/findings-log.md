@@ -175,3 +175,20 @@ Diagnostic variants of finding 11's graph search, on the same 250 test tasks, pe
 - **Per-tool actions hurt again**, as in findings 8 to 10 (top 10 -0.073, p < 0.001).
 
 So the useful idea is a skill's link to its tools, not the ontology graph. Both the skills and the usage links come from the history half, as the registry's memory does; the memory alone is still ahead (finding 11). The open question is whether a skill-to-tool boost adds to tool-level search with memory.
+
+## 13. Memory's MCP-Atlas lead comes from repeated tasks; on new tasks graph search with skills is ahead (2026-12-17, split chosen after seeing results)
+
+MCP-Atlas repeats itself: 56 of the 250 test tasks call exactly the tool set of some history task, and 96 overlap a history task by 0.8 or more (Jaccard on gold tools). Splitting finding 11 by each test task's closest history task (this split was not in the plan; it answers a question raised after the results):
+
+| Closest history task's overlap | Tasks | Tool-level search | With memory | Graph search |
+|---|---|---|---|---|
+| Below 0.4 | 22 | 0.180 | 0.296 | 0.383 |
+| 0.4 to 0.8 | 132 | 0.173 | 0.459 | 0.514 |
+| 0.8 or more | 96 | 0.100 | 0.642 | 0.392 |
+
+(needed tools in the top 10, per-step search)
+
+- On repeated tasks (0.8 or more), memory is far ahead of graph search: -0.251 for graph search, 95% interval -0.326 to -0.176, p < 0.001.
+- On the other 154, graph search is a little ahead: +0.059, interval +0.004 to +0.115, p 0.039. Both tests agree, but the split was chosen after the fact, so this is a lead to confirm, not a result.
+
+So memory is strongest where a team repeats a task it has done before, and skills linked to their tools help most on tasks that are new. The live test (next) reports both groups, fixed in the plan before it runs.
