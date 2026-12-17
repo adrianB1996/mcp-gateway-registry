@@ -108,6 +108,13 @@ def main() -> int:
         help="nomic-embed-text through Ollama, or the registry's all-MiniLM-L6-v2 (default: nomic)",
     )
     parser.add_argument("--minilm-path", type=Path, default=DEFAULT_MINILM_PATH)
+    parser.add_argument(
+        "--registered-skills",
+        type=Path,
+        default=None,
+        help="A corpus whose skills are the ones registered in the registry; graph search "
+        "ranks only those, so both searches choose among the same skills",
+    )
     args = parser.parse_args()
 
     start = time.time()
@@ -120,6 +127,11 @@ def main() -> int:
         return 2
     if not args.no_merge:
         extraction, _ = _merge_synonyms(extraction)
+    if args.registered_skills is not None:
+        registered = Corpus.model_validate_json(args.registered_skills.read_bytes())
+        keep = {skill.id for skill in registered.skills}
+        snapshot.skills = [skill for skill in snapshot.skills if skill.id in keep]
+        logger.info(f"Ranking the {len(snapshot.skills)} registered skills only")
     search = GraphSearch(snapshot, extraction, _make_embed(args))
     report = run_retrieval(
         GraphSearchClient(search),
