@@ -68,6 +68,7 @@ def build_corpus(
         if name in seen:
             raise ValueError(f"Two servers map to {name}")
         seen.add(name)
+        title = server.get("title") or server["name"]
         tools = [_tool(name, tool) for tool in server["tools"]]
         for tool, original in zip(tools, server["tools"], strict=True):
             id_map[tool["id"]] = original["id"]
@@ -75,8 +76,8 @@ def build_corpus(
             {
                 "id": f"/{name}",
                 "name": name,
-                "title": server.get("title") or server["name"],
-                "description": server["description"],
+                "title": title,
+                "description": (server["description"] or "").strip() or title,
                 "tags": server.get("tags") or [],
                 "domain": "real",
                 "item_noun": "record",
