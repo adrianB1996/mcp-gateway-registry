@@ -293,3 +293,8 @@ After findings 8 to 10, this tests SING's own setting: real multi-step requests 
 **Secondary.** Mean tool recall at 5 and at 10; the same on the whole request as one query; server recall at 5; skill recall at 5 on tasks with a gold skill.
 
 **Not in this test.** Tool-level search with memory replayed on the history half (setup 2) runs only if graph search wins, since graph search uses the history and tool-level search does not.
+
+**Tool-level search with memory, replayed (added before scoring it, 2026-12-17).** The registry's memory does not reorder results; it adds a `worked_before` list beside them. `scripts/graph/atlas_memory.py` replays it offline with the registry's own functions (`registry/brain/memory.py`) and live settings (up to 8 tools, use-case score at least 0.3, query score at least 0.5, one observation):
+- Each history task becomes past searches that succeeded with the tools its reference trajectory called, in order: one per step (query vector = the step) with the request as its use case.
+- Each test task asks with its request as the use case (primary), or per step by query vector alone (secondary).
+- What the agent sees, `worked_before` tools first and then the tool-level results, without repeats, cut to 10, is scored like the other runs and paired against graph search.
