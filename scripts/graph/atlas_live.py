@@ -65,7 +65,7 @@ TASK_PAUSE_SECONDS: float = 35.0
 TOKEN_MIN_SECONDS: int = 120
 LEARN_TIMEOUT_SECONDS: float = 600.0
 DEFAULT_CREDENTIALS: Path = (
-    _REPO_ROOT.parent / "brain-eval" / ".oauth-tokens" / "eval-caller-12.json"
+    _REPO_ROOT.parent / "brain-eval" / ".oauth-tokens" / "eval-caller-13.json"
 )
 
 
