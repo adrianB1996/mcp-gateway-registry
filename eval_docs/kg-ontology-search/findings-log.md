@@ -103,3 +103,38 @@ Finding 8 compared graph search embedded with `nomic-embed-text` against tool-le
 Collision ladder hit@1 at level 10: tool-level 0.85, graph 0.80. Server purpose is the one clear result (both tests agree, and on hit@1 too, Holm 0.042). The rest is a tie. Switching the score's parts off with MiniLM tells the same story as with nomic: text alone finds servers well (0.972) but cannot separate look-alike copies (ladder 0.08); server context brings the ladder to 0.85; the extracted actions lower tool-capability (0.943 to 0.911 when added to text alone).
 
 So on a small corpus with well-written descriptions the graph adds server finding and nothing else. The open question is scale, where tool-level search loses the right copy among look-alikes; the 5,000-tool gate on the same lookups is running.
+
+## 10. The gate at 5,000 tools with look-alike copies: graph search is worse overall, better only at finding servers (2026-12-17)
+
+Corpus: the enterprise corpus padded to 5,006 tools on 642 servers with look-alike copies (`build_corpus.py --lookalike 5000`, SHA-256 `4ecececb...`, the same as the 5,000-tool runs of 2026-12-11). Extraction: `gemma4:12b`, prompt version 4, 642 of 642 servers and 30 of 30 skills on the first try, 46 minutes. Embedding model for both searches: `all-MiniLM-L6-v2`. Skills ranked: the 22 registered in the registry. Tool-level search: run `2026-12-17-gate-lookalike-5000-tool-level` in the brain-eval runs folder.
+
+A first tool-level run was discarded: loading the corpus registered three of the eval's fake servers (`audiencelab`, `context7`, `microsoft-learn`) again, the registry's security scan flagged them, and they stayed switched off, so 27 of 283 lookups had an answer tool-level search could not return. The kept run switched them back on after the load (a local-only override, as in the earlier runs) and checked they were still on after the search.
+
+| Category | n | Tool-level | Graph | Difference (95% interval) | Sign-flip p, Holm |
+|---|---|---|---|---|---|
+| all | 283 | 0.886 | 0.847 | -0.039 (-0.072 to -0.006) | 0.020 |
+| server-purpose | 36 | 0.680 | 0.900 | +0.221 (+0.108 to +0.336) | 0.001 |
+| near-duplicate | 30 | 0.858 | 0.900 | +0.043 (-0.020 to +0.106) | 0.41 |
+| skill | 33 | 0.977 | 0.974 | -0.003 (-0.054 to +0.045) | 1.00 |
+| tool-capability | 36 | 0.829 | 0.740 | -0.088 (-0.185 to +0.002) | 0.23 |
+| tool-name | 148 | 0.937 | 0.821 | -0.115 (-0.157 to -0.075) | <0.001 |
+
+Collision ladder hit@1: tool-level 0.75 at level 1 and 0.73 from level 5 on; graph 0.83, 0.77, 0.71, 0.65 and 0.56 at levels 1, 5, 10, 25 and 50.
+
+Graph search is clearly worse overall on NDCG (both tests agree), clearly better at finding the right server (+0.22), and clearly worse on bare tool names (-0.12). The gate fails at scale too.
+
+Why, from switching the score's parts off on the same lookups (NDCG):
+
+| Variant | near-dup | server-purpose | tool-capability | tool-name | ladder at 1 / 10 |
+|---|---|---|---|---|---|
+| tool-level search | 0.858 | 0.680 | 0.829 | 0.937 | 0.75 / 0.73 |
+| text only | 0.798 | 0.886 | 0.820 | 0.800 | 0.40 / 0.31 |
+| text and actions | 0.802 | 0.880 | 0.670 | 0.755 | 0.37 / 0.21 |
+| text and server context | 0.866 | 0.912 | 0.853 | 0.858 | 0.87 / 0.75 |
+| full graph search | 0.900 | 0.900 | 0.740 | 0.821 | 0.83 / 0.71 |
+
+- **Bare tool names**: 40 of graph search's 46 tool-name losses put a look-alike copy of the right tool first (`ledgerline-subsidiary/post_adjustment` above `ledgerline/post_adjustment`). A bare name says nothing about which copy is meant; tool-level search ranks the main instance first, graph search has no rule for that. The plan's "prefer the main instance" step was not built.
+- **The extracted actions hurt again**: added to text alone they lower tool-capability from 0.820 to 0.670 and tool names from 0.800 to 0.755; added to text and server context they lower tool-capability from 0.853 to 0.740 and tool names from 0.858 to 0.821. They help near-duplicates (0.866 to 0.900).
+- **Server context is the useful part**: with no extracted actions at all, it beats tool-level search on server purpose (0.912 against 0.680) and tool-capability, and ties on look-alike copies.
+
+So the part of the graph that earns its place is the server layer (a server's text, system, capabilities and domain), used to pick the server; the per-tool actions do not. Any next design (server context plus a main-instance rule, without per-tool actions) must be tested on queries it has not seen: these lookups have now been used for diagnosis twice.
