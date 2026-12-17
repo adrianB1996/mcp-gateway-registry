@@ -276,7 +276,7 @@ After findings 8 to 10, this tests SING's own setting: real multi-step requests 
 - Registry: the 5,011-tool real registry (525 servers: the 36 MCP-Atlas servers, real look-alikes, real filler), extraction prompt version 4.
 - Tasks: MCP-Atlas split by `scripts/graph/atlas_tasks.py` (seed 20261217) into 250 history and 250 test tasks, file SHA-256 `71a3f79a...`. Gold tools: the distinct tools each reference trajectory calls (2 to 8, median 4).
 - Queries: the user's request as written, and its steps. `scripts/graph/split_steps.py` has `gemma4:12b` split each request into 1 to 8 plain-language steps from the request alone (no tool, server or skill names). Both searches get the same steps.
-- Skills: 26 written by Claude from the history half only (prompts and tool sequences), each with its tool list, as a team would keep them. A skill is gold for a task when at least two of the task's gold tools are among its tools, or one when it has two tools or fewer; a 30-task hand check follows.
+- Skills: 26 written by Claude from the history half only (prompts and tool sequences), as real SKILL.md files in `scripts/graph/atlas_skills/` (a "Use when..." description, `allowed-tools`, steps, pitfalls). Before any scoring, phrases echoing the 30 test requests seen in the hand check were taken out; tool lists did not change. A skill is gold for a task when at least two of the task's gold tools are among its tools, or one when it has two tools or fewer; a 30-task hand check follows.
 
 **Searches.** Both embed with `all-MiniLM-L6-v2`.
 1. Tool-level search: the registry's search, run live, no memory.
@@ -285,6 +285,7 @@ After findings 8 to 10, this tests SING's own setting: real multi-step requests 
    - skills: a skill's score (its text against the step) is added to the tools it lists;
    - usage links from the history half: tools called in the same task, and one after the other, weighted by count. Personalized PageRank (restart 0.15, 30 iterations) from the step's top 10 tools, weighted by score; its result, scaled to a maximum of 1, is added at weight 0.5.
    - Variants for diagnosis only: without usage links, without skills, with per-tool actions.
+- Queries longer than 512 characters (the registry's limit; 8 test requests) are cut to 512 for both searches.
 - Each step returns 10 tools; the steps' lists are merged round-robin, without repeats, to one ranked list.
 
 **Primary measure.** Full recall at 10 on the 250 test tasks: whether every gold tool is in the merged top 10 (strict: the MCP-Atlas tool itself, not a look-alike). Graph search against tool-level search, paired bootstrap and sign-flip; clear only if both agree.

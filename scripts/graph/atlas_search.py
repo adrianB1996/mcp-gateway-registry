@@ -53,6 +53,8 @@ RESTART: float = 0.15
 ITERATIONS: int = 30
 WEIGHT_USAGE: float = 0.5
 ATLAS_TOOL_PREFIX: str = "/atlas/"
+# The registry rejects longer queries; both searches get the same cut.
+MAX_QUERY_CHARS: int = 512
 
 
 def merge_round_robin(
@@ -190,7 +192,7 @@ def _run_tasks(
 ) -> dict[str, dict]:
     results = {}
     for index, task in enumerate(tasks, start=1):
-        whole_tools, whole_skills = runner.rank(task["prompt"])
+        whole_tools, whole_skills = runner.rank(task["prompt"][:MAX_QUERY_CHARS])
         step_tools, step_skills = [], []
         for step in steps[task["id"]]:
             tools, skills = runner.rank(step)
