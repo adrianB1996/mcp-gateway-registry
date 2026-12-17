@@ -21,6 +21,7 @@ put them. It says nothing about how to search.
 """
 
 import logging
+import os
 from types import ModuleType
 from typing import Any
 
@@ -28,8 +29,10 @@ from langchain_core.tools import BaseTool, StructuredTool
 
 logger = logging.getLogger(__name__)
 
-# The gateway's MCP server as registered in the registry; nginx routes it.
-GATEWAY_SERVER_PATH: str = "/airegistry-tools"
+# The gateway's MCP server as registered in the registry; nginx routes it. Graph
+# search runs swap in a copy of the same server, registered under another path,
+# whose registry address points at scripts/graph/graph_service.py.
+GATEWAY_SERVER_PATH: str = os.getenv("EVAL_GATEWAY_SERVER_PATH", "/airegistry-tools")
 GATEWAY_SERVER_NAME: str = "AI Registry"
 CLIENT_PROMPT: str = """You are an assistant working for a user at a company. You are connected to the company's AI Registry, an MCP server whose tools you can call. To call a tool on another MCP server, call invoke_mcp_tool with that server's path, the tool's name and its arguments.
 
