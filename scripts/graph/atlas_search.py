@@ -209,7 +209,11 @@ def _run_tasks(
     return results
 
 
-def _graph_runner(args: argparse.Namespace, history: list[dict]) -> GraphRunner:
+def _graph_runner(
+    args: argparse.Namespace,
+    history: list[dict],
+    queries: list[str],
+) -> GraphRunner:
     graph_search.WEIGHT_ACTION = 1.0 if args.actions else 0.0
     snapshot, snapshot_sha = load_snapshot(args.snapshot)
     extraction = json.loads(args.extraction.read_text(encoding="utf-8"))
@@ -217,6 +221,8 @@ def _graph_runner(args: argparse.Namespace, history: list[dict]) -> GraphRunner:
         raise ValueError("The extraction was built from another snapshot")
     extraction, _ = _merge_synonyms(extraction)
     embed = _minilm_embedder(DEFAULT_MINILM_PATH, MINILM_CACHE_FILE)
+    # One batch for every query, so the cache file is written once, not per query.
+    embed(sorted(set(queries)))
     skills = json.loads(args.skills.read_text(encoding="utf-8"))
     for skill in skills:
         skill["tools"] = [ATLAS_TOOL_PREFIX + tool for tool in skill["tools"]]
@@ -277,7 +283,12 @@ def main() -> int:
     tasks = [task for task in all_tasks if task["split"] == args.split]
     history = [task for task in all_tasks if task["split"] == "history"]
     steps = json.loads(args.steps.read_text(encoding="utf-8"))
-    runner = _graph_runner(args, history) if args.side == "graph" else _registry_runner(args)
+    queries = [task["prompt"][:MAX_QUERY_CHARS] for task in tasks]
+    queries += [step for task in tasks for step in steps[task["id"]]]
+    if args.side == "graph":
+        runner = _graph_runner(args, history, queries)
+    else:
+        runner = _registry_runner(args)
     results = _run_tasks(runner, tasks, steps)
     settings = {
         "side": args.side,
