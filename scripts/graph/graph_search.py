@@ -17,10 +17,11 @@ All vectors come from the local embedding model through Ollama and are cached.
 Graph walks beyond one hop (Personalized PageRank, learned use cases) come later.
 """
 
-import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
+
+import numpy as np
 
 from graph.snapshot import Snapshot
 
@@ -31,21 +32,18 @@ WEIGHT_ACTION: float = 1.0
 WEIGHT_CONTEXT: float = 1.0
 
 
-def _cosine(
-    a: list[float],
-    b: list[float],
-) -> float:
-    dot = sum(x * y for x, y in zip(a, b, strict=True))
-    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
-    return dot / norm if norm else 0.0
-
-
 def _best(
-    query: list[float],
     labels: list[str],
-    vectors: dict[str, list[float]],
+    sim: dict[str, float],
 ) -> float:
-    return max((_cosine(query, vectors[label]) for label in labels), default=0.0)
+    return max((sim[label] for label in labels), default=0.0)
+
+
+def _normalized(
+    matrix: np.ndarray,
+) -> np.ndarray:
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    return matrix / np.where(norms == 0, 1.0, norms)
 
 
 @dataclass
@@ -107,7 +105,9 @@ class GraphSearch:
             if found is not None:
                 text = f"{skill.name}: {skill.description}"
                 self.skills.append(_SkillEntry(skill.id, text, found["actions"]))
-        self.vectors = embed(self._all_texts())
+        vectors = embed(self._all_texts())
+        self._labels = sorted(vectors)
+        self._matrix = _normalized(np.array([vectors[label] for label in self._labels]))
 
     def _all_texts(self) -> list[str]:
         texts: set[str] = set()
@@ -122,19 +122,18 @@ class GraphSearch:
             texts.update(skill.actions)
         return sorted(texts)
 
-    def _server_context(self, query: list[float]) -> dict[str, float]:
+    def _server_context(self, sim: dict[str, float]) -> dict[str, float]:
         context = {}
         for server in self.servers.values():
-            text = _cosine(query, self.vectors[server.text])
-            context[server.server_id] = text + _best(query, server.concepts, self.vectors)
+            context[server.server_id] = sim[server.text] + _best(server.concepts, sim)
         return context
 
-    def _tool_scores(self, query: list[float], context: dict[str, float]) -> dict[str, float]:
+    def _tool_scores(self, sim: dict[str, float], context: dict[str, float]) -> dict[str, float]:
         scores = {}
         for tool in self.tools:
             scores[tool.tool_id] = (
-                WEIGHT_TEXT * _cosine(query, self.vectors[tool.text])
-                + WEIGHT_ACTION * _best(query, tool.actions, self.vectors)
+                WEIGHT_TEXT * sim[tool.text]
+                + WEIGHT_ACTION * _best(tool.actions, sim)
                 + WEIGHT_CONTEXT * context[tool.server_id] / 2
             )
         return scores
@@ -147,9 +146,10 @@ class GraphSearch:
     ) -> SimpleNamespace:
         """Return ranked tools, servers and skills for one query."""
         types = set(entity_types or ["mcp_server", "tool", "skill"])
-        vector = self._embed([query])[query]
-        context = self._server_context(vector)
-        tool_scores = self._tool_scores(vector, context)
+        vector = _normalized(np.array([self._embed([query])[query]]))[0]
+        sim = dict(zip(self._labels, (self._matrix @ vector).tolist(), strict=True))
+        context = self._server_context(sim)
+        tool_scores = self._tool_scores(sim, context)
         response = SimpleNamespace(tools=[], servers=[], skills=[])
         if "tool" in types:
             by_id = {tool.tool_id: tool for tool in self.tools}
@@ -168,9 +168,7 @@ class GraphSearch:
                 response.servers.append(SimpleNamespace(path=server_id))
         if "skill" in types:
             skill_scores = {
-                skill.skill_id: _cosine(vector, self.vectors[skill.text])
-                + _best(vector, skill.actions, self.vectors)
-                for skill in self.skills
+                skill.skill_id: sim[skill.text] + _best(skill.actions, sim) for skill in self.skills
             }
             for skill_id in sorted(skill_scores, key=lambda s: -skill_scores[s])[:max_results]:
                 response.skills.append(SimpleNamespace(path=skill_id))

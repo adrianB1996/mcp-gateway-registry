@@ -21,6 +21,7 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
@@ -47,7 +48,44 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 EMBED_CACHE_FILE: Path = _REPO_ROOT / ".scratchpad" / "graph" / "text-vectors.json"
+MINILM_CACHE_FILE: Path = _REPO_ROOT / ".scratchpad" / "graph" / "text-vectors-minilm.json"
 DEFAULT_OLLAMA_URL: str = "http://127.0.0.1:11434"
+# The registry's own model, copied out of its image with docker cp, so both searches
+# can embed with the same model (findings 8 and the tool search log's finding 68).
+DEFAULT_MINILM_PATH: Path = _REPO_ROOT / ".scratchpad" / "graph" / "models" / "all-MiniLM-L6-v2"
+
+
+def _minilm_embedder(
+    model_path: Path,
+    cache_file: Path,
+) -> Callable[[list[str]], dict[str, list[float]]]:
+    """Return an embed function over sentence-transformers, cached in a JSON file."""
+    from sentence_transformers import SentenceTransformer
+
+    model = SentenceTransformer(str(model_path), device="cpu")
+    cache: dict[str, list[float]] = {}
+    if cache_file.exists():
+        cache = json.loads(cache_file.read_text(encoding="utf-8"))
+
+    def embed(texts: list[str]) -> dict[str, list[float]]:
+        missing = [text for text in texts if text not in cache]
+        if missing:
+            vectors = model.encode(missing, batch_size=64, normalize_embeddings=True)
+            cache.update(zip(missing, vectors.tolist(), strict=True))
+            if len(missing) > 1:
+                cache_file.write_text(json.dumps(cache), encoding="utf-8")
+        return {text: cache[text] for text in texts}
+
+    return embed
+
+
+def _make_embed(
+    args: argparse.Namespace,
+) -> Callable[[list[str]], dict[str, list[float]]]:
+    if args.embedder == "minilm":
+        return _minilm_embedder(args.minilm_path, MINILM_CACHE_FILE)
+    base_url = os.getenv("OLLAMA_URL", DEFAULT_OLLAMA_URL)
+    return lambda texts: embed_labels(texts, EMBED_CACHE_FILE, base_url)
 
 
 def main() -> int:
@@ -63,6 +101,13 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--arm", default="graph")
     parser.add_argument("--no-merge", action="store_true", help="Skip the synonym merge")
+    parser.add_argument(
+        "--embedder",
+        choices=["nomic", "minilm"],
+        default="nomic",
+        help="nomic-embed-text through Ollama, or the registry's all-MiniLM-L6-v2 (default: nomic)",
+    )
+    parser.add_argument("--minilm-path", type=Path, default=DEFAULT_MINILM_PATH)
     args = parser.parse_args()
 
     start = time.time()
@@ -75,17 +120,12 @@ def main() -> int:
         return 2
     if not args.no_merge:
         extraction, _ = _merge_synonyms(extraction)
-    base_url = os.getenv("OLLAMA_URL", DEFAULT_OLLAMA_URL)
-
-    def embed(texts: list[str]) -> dict[str, list[float]]:
-        return embed_labels(texts, EMBED_CACHE_FILE, base_url)
-
-    search = GraphSearch(snapshot, extraction, embed)
+    search = GraphSearch(snapshot, extraction, _make_embed(args))
     report = run_retrieval(
         GraphSearchClient(search),
         corpus,
         arm=args.arm,
-        registry_url=f"offline graph search ({extraction['model']}, prompt v{extraction['prompt_version']})",
+        registry_url=f"offline graph search ({extraction['model']}, prompt v{extraction['prompt_version']}, {args.embedder})",
         corpus_sha256=hashlib.sha256(corpus_text).hexdigest(),
         skills_loaded=True,
     )
