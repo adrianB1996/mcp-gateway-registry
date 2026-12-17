@@ -34,6 +34,7 @@ import argparse
 import base64
 import json
 import logging
+import math
 import sys
 import time
 from collections.abc import Callable
@@ -87,6 +88,8 @@ DEFAULT_HOST: str = "127.0.0.1"
 DEFAULT_PORT: int = 9200
 DEFAULT_REGISTRY_URL: str = "http://localhost"
 DEFAULT_MONGO_URL: str = "mongodb://localhost:27017/?directConnection=true"
+# The registry's per-type share of a search's results (search_repository.py).
+SOFT_CAP_RATIO: float = 0.6
 DEFAULT_GATEWAY_PATHS: str = (
     "/airegistry-tools,/airegistry-tools-graph,/airegistry-tools-graph-full"
 )
@@ -115,6 +118,44 @@ def _caller(
             claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
             return str(claims.get("preferred_username") or claims.get("sub") or "unknown")
     return "unknown"
+
+
+def _distribute(
+    candidates: list[tuple[str, int, float]],
+    limit: int,
+) -> list[tuple[str, int, float]]:
+    """Pick ``limit`` (type, index, score) entries the way the registry does.
+
+    Mirrors ``_distribute_results`` in the registry's search repository: by
+    score, no type takes more than 60% of the slots while another type still
+    has entries below, and skipped entries backfill any slots left.
+    """
+    ranked = sorted(candidates, key=lambda c: -c[2])
+    cap = max(1, math.ceil(limit * SOFT_CAP_RATIO))
+    counts: dict[str, int] = {}
+    selected, skipped = [], []
+    for position, entry in enumerate(ranked):
+        if len(selected) >= limit:
+            break
+        kind = entry[0]
+        others_below = any(c[0] != kind for c in ranked[position + 1 :])
+        if counts.get(kind, 0) >= cap and others_below:
+            skipped.append(entry)
+            continue
+        selected.append(entry)
+        counts[kind] = counts.get(kind, 0) + 1
+    for entry in skipped:
+        if len(selected) >= limit:
+            break
+        selected.append(entry)
+    return selected
+
+
+def _tool_list_limit(
+    limit: int,
+) -> int:
+    """The registry's top-level tools count: ``_tool_extraction_limit``."""
+    return max(3, math.ceil(limit * SOFT_CAP_RATIO))
 
 
 def _env_values(
@@ -340,7 +381,7 @@ class GraphService:
         scores, skill_scores = self._scores(caller, query, vector, use_case_vector, terms)
         ranked = sorted(scores, key=lambda t: -scores[t])
         peak = max(scores[ranked[0]], 1e-9) if ranked else 1.0
-        tools = [self._tool_entry(t, scores[t] / peak) for t in ranked[:limit]]
+        tools = [self._tool_entry(t, scores[t] / peak) for t in ranked[: _tool_list_limit(limit)]]
         by_server: dict[str, list[dict]] = {}
         for graph_tool_id in ranked:
             path = self._tool_by_id[graph_tool_id].server_id
@@ -351,15 +392,27 @@ class GraphService:
                 group.append(self._tool_entry(graph_tool_id, scores[graph_tool_id] / peak))
             if len(by_server) >= limit and all(len(g) >= 1 for g in by_server.values()):
                 break
-        servers = [
-            self._server_entry(path, group[0]["relevance_score"], group)
-            for path, group in by_server.items()
+        paths = list(by_server)
+        skill_peak = max([s for s in skill_scores if s > 0] or [1.0])
+        candidates = [
+            ("server", n, by_server[p][0]["relevance_score"]) for n, p in enumerate(paths)
         ]
-        order = sorted(range(len(self.skills)), key=lambda i: -skill_scores[i])[:limit]
+        candidates += [
+            ("skill", n, score / skill_peak) for n, score in enumerate(skill_scores) if score > 0
+        ]
+        picked = _distribute(candidates, limit)
+        servers = [
+            self._server_entry(
+                paths[n], by_server[paths[n]][0]["relevance_score"], by_server[paths[n]]
+            )
+            for kind, n, _ in picked
+            if kind == "server"
+        ]
         skills = [
-            {k: v for k, v in self.skills[i].items() if k not in ("tool_ids", "allowed_tools")}
-            | {"relevance_score": skill_scores[i], "similarity_score": skill_scores[i]}
-            for i in order
+            {k: v for k, v in self.skills[n].items() if k not in ("tool_ids", "allowed_tools")}
+            | {"relevance_score": score, "similarity_score": skill_scores[n]}
+            for kind, n, score in picked
+            if kind == "skill"
         ]
         search_id = self.store.record(caller, vector, use_case_vector, terms) if self.store else ""
         return {
