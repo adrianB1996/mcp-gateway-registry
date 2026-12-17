@@ -138,3 +138,21 @@ Why, from switching the score's parts off on the same lookups (NDCG):
 - **Server context is the useful part**: with no extracted actions at all, it beats tool-level search on server purpose (0.912 against 0.680) and tool-capability, and ties on look-alike copies.
 
 So the part of the graph that earns its place is the server layer (a server's text, system, capabilities and domain), used to pick the server; the per-tool actions do not. Any next design (server context plus a main-instance rule, without per-tool actions) must be tested on queries it has not seen: these lookups have now been used for diagnosis twice.
+
+## 11. SING's setting on MCP-Atlas: graph search beats tool-level search alone, but loses to tool-level search with the registry's memory (2026-12-17)
+
+**Setup** (fixed in the plan before scoring): 250 real MCP-Atlas test requests on the 5,011-tool real registry, every search on `all-MiniLM-L6-v2`. Each request is split into plain-language steps by `gemma4:12b` from the request alone. Both searches learn only from the 250 history tasks: graph search through usage links and 26 SKILL.md skills; tool-level search through the registry's `worked_before` memory, replayed offline with its own code and live settings. Scores count only the MCP-Atlas tool itself, never a look-alike.
+
+| Per-step search, test tasks | Tool-level search | Tool-level search with memory | Graph search |
+|---|---|---|---|
+| Needed tools in the top 5 | 0.115 | **0.429** | 0.339 |
+| Needed tools in the top 10 | 0.146 | **0.515** | 0.455 |
+| All needed tools in the top 10 | 0.012 | **0.188** | 0.092 |
+| Right servers in the top 5 | 0.161 | 0.461 | 0.463 |
+
+- **Against tool-level search alone, graph search is clearly better** on every measure (top 10: +0.309, 95% interval +0.275 to +0.344, sign-flip p < 0.001; 178 tasks better, 4 worse).
+- **Against tool-level search with memory, graph search is clearly worse** on tools (top 5: -0.090, interval -0.135 to -0.046, p < 0.001; all needed tools in the top 10: -0.096, p < 0.001) and ties on servers.
+- **Memory matched by each step's query vector, without a use case, does better still**: top 10 0.618, against graph search's 0.455 (p < 0.001).
+- Graph search names a gold skill in its top 5 for 73% of the 215 tasks that have one; the registry has no MCP-Atlas skills loaded, so this has no tool-level counterpart yet.
+
+So graph search's lead over tool-level search came from learning which tools this team used, and the registry's memory turns the same history into better results than PageRank over usage links does. The diagnostic graph variants (no usage links, no skills, with actions) follow in the next entry.
