@@ -70,7 +70,7 @@ TASK_PROMPT: str = """I am {first_name} {last_name} (email {email}, phone {phone
 
 {instruction}
 
-My supervisor app has my account passwords, addresses and payment cards. When you are done, call the supervisor app's complete_task: give the answer if the task asks for one, otherwise call it without an answer."""
+My supervisor app has my account passwords, addresses and payment cards. An app tool that needs an access_token gets one from that app's login tool, with my email or phone number as username and the app's password from the supervisor app. When you are done, call the supervisor app's complete_task: give the answer if the task asks for one, otherwise call it without an answer."""
 
 
 def _post(
