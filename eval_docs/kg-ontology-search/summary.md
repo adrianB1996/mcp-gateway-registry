@@ -84,9 +84,9 @@ Note that "succeeded" means the tool call worked, not that the user's task was d
 **What does not yet.**
 
 - **The 500-search limit.** A busy agent passes it in days, and then memory forgets the rest. Raising it makes each search slower in proportion.
-- **One learning loop per registry copy.** With several copies running, each would run the pass. Learned results are written by search id, so this should be wasted work rather than wrong data, but it has not been tested.
+- **One learning loop per registry copy.** With several copies running, each runs the pass. Tested since (brain eval finding 69): personal memory comes out the same, but two share passes at once duplicate shared use cases and count searches twice. An earlier version of this page said this "should be wasted work rather than wrong data"; for shared memory that was wrong.
 - **New users get nothing.** Personal memory only helps someone who has done the task before. Shared memory is off by default and untested with many users.
-- **No load test.** Every test used one user at a time on one machine.
+- **Load, tested since (finding 69).** At the default 500-search limit, recall time stays flat from 0 to 20,000 stored searches per user and with 500,000 stored in all; memory adds about 0.1 s per search on one PC. Team access holds for personal and shared memory. But deleting a user's history does not remove them from shared memory, and one share pass takes at most 500 searches every 15 minutes.
 
 ## Next tests we would run
 
