@@ -343,3 +343,7 @@ Measures for agent runs: completion (primary); completion without collateral dam
 Dropped: realistic skills on MCP-Atlas, since AppWorld's skills come from documentation only and its test measures completion.
 
 tau2-bench stays in reserve (a model plays the user, and few tools per domain). MCP-Universe is out (live services and keys).
+
+### Status (2026-12-18)
+
+Steps 1 to 6 ran. Step 6 stopped the AppWorld branch by its own rule: no local model completed a dev task (finding 18). Steps 7 to 9 were not run, so the graph with feedback was never tested on completion. Step 10 was decided on the evidence of findings 8 to 18 after a fairness review of every test (finding 19): the graph is not adopted. The plain-language write-up is [summary.md](summary.md). Restoring the registry (step 11) waits for the owner's go-ahead.

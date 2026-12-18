@@ -254,6 +254,8 @@ Completion per run was 0.114, 0.045 and 0.068 for tool-level search, 0.068, 0.02
 - **No search differs clearly on any measure.** At 5,000 tools the local model completes few tasks with any search, so this test has little power.
 - **A graph search takes longer**: about 1.3 s at the service against about 0.5 s for the registry, mostly embedding the query on the CPU. Per task the difference is within noise.
 
+**Correction found in review (2026-12-18).** The answers were not equal in content. In this run the registry attached to each server every tool whose name or description held a query word (often dozens), while the graph attached at most 3 per server. The counts of servers, tools and skills matched; the tools listed inside each server did not. The graph service was changed afterwards to attach the registry's keyword-matched tools too (finding 17), but this run predates that. With completion at 5 to 8% and no clear difference on any measure, the run cannot say which way this tilted the result.
+
 Two setup facts for later runs. The auth server relays a caller's token only to the built-in gateway server (`_INTERNAL_INGRESS_RELAY_SERVERS`), by design, so a gateway copy searches with the gateway's own M2M client and `graph_service.py --caller` names the learning caller; each graph setup gets one caller. And the registry's SSRF guard blocks container names it does not know, so each copy is published on a host loopback port and registered at `host.docker.internal`, which the allowlist already holds; the guard was not changed.
 
 ## 17. On the 535 real and AppWorld servers, one registry search answer is larger than the local model's context (2026-12-18)
@@ -274,3 +276,47 @@ The registry attaches to each server every tool whose name or description holds 
 - The graph service attaches the same keyword-matched tools (to keep answer sizes equal), so its answers would overflow the same way.
 
 So the AppWorld comparison needs a decision before the pilot can say anything about the model or the searches.
+
+## 18. AppWorld pilot: no local model completes a task, so the AppWorld branch stops (2026-12-18)
+
+Step 6 of the plan: the first 20 dev tasks with tool-level search, our own gateway agent, AppWorld's apps served as MCP servers among the 525 real servers. Three harness faults were found and fixed before any result was kept:
+
+- **Answers too large** (finding 17): AppWorld runs hide each server's keyword-matched tool list from the agent (`gateway_client.HIDE_SERVER_TOOLS`); the answer's own top tools stay. The same for every setup.
+- **A skipped save step**: AppWorld writes a task's end state to disk only at the end of its own code step, and its evaluator reads from disk. Calls through our bridge never ran that step, so every task scored as failed. The runner now runs one empty step before scoring. Check: replaying four dev tasks' own reference API calls through the bridge scored 0 of 4 before the fix and 4 of 4 after, so changes made through the bridge are what AppWorld scores.
+- **Parallel calls**: AppWorld's API server fails on concurrent requests, which agents' parallel tool calls make; the bridge now sends one call at a time.
+
+Runs before each fix were discarded. With all fixes in (20 tasks each, tests are AppWorld's own end-state checks, 94 in all):
+
+| Model and setting | Completed | Tests passed | Seconds per task | Tasks at the turn limit |
+|---|---|---|---|---|
+| `gemma4:12b`, 30 turns | 0 | 29 | 21 | 3 |
+| `ministral-3:8b`, 30 turns | 0 | 25 | 19 | 0 |
+| `qwen3:14b`, 30 turns | 0 | 17 | 73 | 0 |
+| `qwen3:14b`, 30 turns, login sentence | 0 | 17 | 85 | 0 |
+| `gemma4:12b`, 30 turns, login sentence | 0 | 21 | 33 | 17 |
+| `gemma4:12b`, 100 turns, login sentence | 0 | 24 | 93 | 15 |
+
+- **Without the login sentence the models gave up early**: they called an app without the access token its login gives, got refused, and told the user to sign in. The sentence added to the task prompt ("An app tool that needs an access_token gets one from that app's login tool...") describes the platform, names no task and is the same for every setup.
+- **With it, `gemma4:12b` logs in but then loops**: on one task it made the same payment call 88 times without the token it already had. Raising the turn limit from 30 to 100 only made the loops longer.
+- **Partial tests pass** (17 to 29 of 94), so the agents change the apps' state; they never finish.
+- The 36 AppWorld skills written from the API docs were never registered: the registry's SSRF guard refuses a skill file on a local address, and the guard was not relaxed.
+
+By the plan's rule (no local model reaches 10%), the AppWorld branch stops. Its tasks need 10 to 60 calls in the right order, which measures the model more than the search. Steps 7 to 9 (explicit feedback, history, the four-setup test) were not run.
+
+## 19. Review of every test before the decision, and the decision (2026-12-18)
+
+Before deciding, each test and claim was checked again. What the review found, and what it changes:
+
+- **MCP-Atlas skills were written from the history tasks** (findings 11 to 14). This favours the setups that use skills (graph search, and memory plus top skill) over those that do not. Graph search against memory plus top skill is fair: both used the same 26 skills.
+- **"Memory plus top skill" is assembled by the test** (finding 14): the memory's tools, then the tools the top skill lists. The registry returns both today but does not merge them, so an agent would have to read the skill.
+- **Live memory was capped at 500 searches** (findings 14, 15). Uncapped, memory alone (0.515) also beats graph search (0.455), so the cap makes the conclusion stronger, not weaker.
+- **Finding 13's split was chosen after the results**; finding 14 rechecked it with groups fixed in advance.
+- **Retrieval lookups were reused for diagnosis** (findings 8 to 10), so the main-instance rule was never tested on fresh lookups, only in the agent run of finding 16, which had little power.
+- **Finding 16 gave the searches unequal answers** (corrected in that entry): the registry listed every keyword-matched tool per server, the graph 3.
+- **The graph with feedback was never tested on completion** (finding 18). Learning from history through usage links was tested offline and added a little (finding 12).
+- **Memory learns tool calls, not tasks**: a search counts as succeeded when a tool call after it returned successfully; failed calls are not learned.
+- **Everything is local**: 8 to 14B models on one 12 GB GPU, the graph built by `gemma4:12b`. A stronger agent model could change the completion picture.
+
+None of these reverses a result. The claim the evidence supports: on every test that could separate them, graph search did not beat what the registry already has (memory plus the top skill's tools), its detailed parts (per-tool actions) made tool ranking worse, and agent tests showed no gain; whether it would raise completion with a stronger model is untested.
+
+**Decision (step 10):** the graph is not adopted. Its rule in the plan was to keep it only if graph search with feedback beat tool-level search with memory on completion, and that was not shown. Two parts are worth carrying into the registry, each to be tested on fresh queries first: listing the top skill's tools with the memory's tools, and server context (purpose and domain) for picking servers. Two registry fixes came out of the tests: recall memory by vector instead of the latest 500 searches (finding 15), and cap the tools listed inside each server in a search answer (finding 17).
