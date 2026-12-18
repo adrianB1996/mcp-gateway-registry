@@ -181,6 +181,8 @@ async def _run(
     from brain_eval.run_tasks import build_gateway_agent
 
     gateway_client.GATEWAY_SERVER_PATH = args.gateway_path
+    # Finding 17: full answers outgrow the local model's context on this corpus.
+    gateway_client.HIDE_SERVER_TOOLS = not args.show_server_tools
     source = TokenSource(load_client_credentials(args.caller_credentials))
 
     def token_fn() -> str:
@@ -230,6 +232,11 @@ def _parse_args() -> argparse.Namespace:
         "--label", required=True, help="Experiment name for AppWorld and the output"
     )
     parser.add_argument("--gateway-path", default="/airegistry-tools")
+    parser.add_argument(
+        "--show-server-tools",
+        action="store_true",
+        help="Show the agent each server's keyword-matched tools (hidden by default)",
+    )
     parser.add_argument("--caller-credentials", type=Path, required=True)
     parser.add_argument("--registry-url", default="http://localhost")
     parser.add_argument("--env-url", default=DEFAULT_ENV_URL)

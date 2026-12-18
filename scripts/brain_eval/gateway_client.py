@@ -20,6 +20,7 @@ the stand-in, and the server's instructions where clients such as Claude Code
 put them. It says nothing about how to search.
 """
 
+import json
 import logging
 import os
 from types import ModuleType
@@ -34,6 +35,12 @@ logger = logging.getLogger(__name__)
 # whose registry address points at scripts/graph/graph_service.py.
 GATEWAY_SERVER_PATH: str = os.getenv("EVAL_GATEWAY_SERVER_PATH", "/airegistry-tools")
 GATEWAY_SERVER_NAME: str = "AI Registry"
+# The registry attaches to each server in a search answer every tool whose text
+# holds a query word, with its input schema. On large corpora one answer then
+# outgrows a local model's context (finding 17), so a run can hide those
+# per-server lists from the model. The answer's own top tools list stays. The
+# registry and graph are unchanged; this is what the agent is shown.
+HIDE_SERVER_TOOLS: bool = os.getenv("EVAL_HIDE_SERVER_TOOLS", "false").lower() == "true"
 CLIENT_PROMPT: str = """You are an assistant working for a user at a company. You are connected to the company's AI Registry, an MCP server whose tools you can call. To call a tool on another MCP server, call invoke_mcp_tool with that server's path, the tool's name and its arguments.
 
 Complete the user's request. Do not ask the user questions; make reasonable assumptions for anything missing. The current UTC time is {current_utc_time}.
@@ -75,6 +82,25 @@ def client_prompt(
     )
 
 
+def hide_server_tools(
+    result: str,
+) -> str:
+    """Drop each server's ``matching_tools`` from a search answer.
+
+    Anything that is not a JSON object with a ``servers`` list is returned as is.
+    """
+    try:
+        answer = json.loads(result)
+    except (TypeError, ValueError):
+        return result
+    if not isinstance(answer, dict) or not isinstance(answer.get("servers"), list):
+        return result
+    for server in answer["servers"]:
+        if isinstance(server, dict):
+            server.pop("matching_tools", None)
+    return json.dumps(answer)
+
+
 def _gateway_tool(
     eval_agent: ModuleType,
     registry_url: str,
@@ -88,12 +114,13 @@ def _gateway_tool(
         # The runner refreshes this token before every task.
         token = eval_agent.agent_settings.auth_token
         try:
-            return await eval_agent._invoke_via_http(
+            result = await eval_agent._invoke_via_http(
                 gateway_url(registry_url), _headers(token), name, arguments
             )
         except Exception as error:
             logger.error(f"Gateway tool {name} failed: {error}")
             return f"Error calling {name}: {error}"
+        return hide_server_tools(result) if HIDE_SERVER_TOOLS else result
 
     return StructuredTool.from_function(
         coroutine=_call,

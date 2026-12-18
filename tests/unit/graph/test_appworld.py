@@ -1,7 +1,8 @@
 """Tests for the AppWorld bridge's request mapping and the skill checker (synthetic data)."""
 
-import pytest
+import json
 
+import pytest
 from graph.appworld_bridge import build_request
 from graph.appworld_skills import Skill, SkillSet, check
 
@@ -80,3 +81,15 @@ class TestSkillCheck:
         shop = _server("aw-shop", ["login"])
         with pytest.raises(ValueError, match="wrote 2"):
             check(self._reply(["login"], count=2), shop, _server("aw-supervisor", []))
+
+
+def test_hide_server_tools_drops_per_server_lists_only():
+    from brain_eval.gateway_client import hide_server_tools
+
+    answer = {
+        "servers": [{"path": "/aw-x", "matching_tools": [{"tool_name": "a"}]}],
+        "tools": [{"tool_name": "a"}],
+    }
+    shown = json.loads(hide_server_tools(json.dumps(answer)))
+    assert shown == {"servers": [{"path": "/aw-x"}], "tools": [{"tool_name": "a"}]}
+    assert hide_server_tools("not json") == "not json"
