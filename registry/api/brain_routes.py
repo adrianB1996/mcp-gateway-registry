@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ..audit import set_audit_action
 from ..auth.dependencies import nginx_proxied_auth
 from ..brain.schemas import LearnResult, ShareResult
-from ..brain.service import get_brain_service
+from ..brain.service import BrainBusyError, get_brain_service
 from ..brain.shared import visible
 from ..core.config import settings
 
@@ -58,6 +58,18 @@ def _require_shared() -> None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Shared use cases are off"
         )
+
+
+def _busy(
+    error: BrainBusyError,
+) -> HTTPException:
+    """503 with a retry hint, for a deletion that could not get the pass lock in time."""
+    logger.warning(f"Brain: {error}")
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=str(error),
+        headers={"Retry-After": str(int(settings.brain_delete_wait_seconds) or 1)},
+    )
 
 
 @router.post(
@@ -138,7 +150,10 @@ async def delete_my_history(
 ) -> DeleteHistoryResponse:
     """Delete every search record the brain keeps for the caller, and with it their memory."""
     set_audit_action(http_request, "brain_delete", "brain", description="Delete own search history")
-    deleted = await get_brain_service().delete_history(user_context)
+    try:
+        deleted = await get_brain_service().delete_history(user_context)
+    except BrainBusyError as error:
+        raise _busy(error) from error
     logger.info(f"Brain: deleted {deleted} search records at the caller's request")
     return DeleteHistoryResponse(deleted=deleted)
 
@@ -162,6 +177,9 @@ async def delete_use_cases(
     set_audit_action(
         http_request, "brain_delete_use_cases", "brain", description="Delete shared use cases"
     )
-    deleted = await get_brain_service().delete_use_cases()
+    try:
+        deleted = await get_brain_service().delete_use_cases()
+    except BrainBusyError as error:
+        raise _busy(error) from error
     logger.info(f"Brain: deleted {deleted} shared use cases at an admin's request")
     return DeleteHistoryResponse(deleted=deleted)

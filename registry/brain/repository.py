@@ -10,13 +10,15 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pymongo import ASCENDING, DESCENDING, UpdateOne
+from pymongo import ASCENDING, DESCENDING, ReturnDocument, UpdateOne
+from pymongo.errors import DuplicateKeyError
 
 from ..repositories.documentdb.client import get_collection_name, get_documentdb_client
 from ..utils.path_utils import normalize_skill_path
 from .constants import (
     API_ACCESS_LOG_TYPE,
     AUDIT_COLLECTION,
+    LOCKS_COLLECTION,
     MCP_ACCESS_LOG_TYPE,
     OUTCOME_FAILED,
     OUTCOME_SUCCEEDED,
@@ -138,6 +140,44 @@ class BrainRepository:
         database = await get_documentdb_client()
         return database[get_collection_name(AUDIT_COLLECTION)]
 
+    async def _locks(self) -> Any:
+        database = await get_documentdb_client()
+        return database[get_collection_name(LOCKS_COLLECTION)]
+
+    async def try_lock(
+        self,
+        name: str,
+        holder: str,
+        seconds: int,
+        now: datetime,
+    ) -> bool:
+        """Take or renew a named lease unless another holder has it and it has not expired.
+
+        One document per lock: the update matches it only when it is free (expired)
+        or already this holder's. When another holder has it, the upsert tries to
+        insert a second document with the same _id and the database refuses.
+        """
+        collection = await self._locks()
+        try:
+            await collection.find_one_and_update(
+                {"_id": name, "$or": [{"expires_at": {"$lte": now}}, {"holder": holder}]},
+                {"$set": {"holder": holder, "expires_at": now + timedelta(seconds=seconds)}},
+                upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:
+            return False
+        return True
+
+    async def release_lock(
+        self,
+        name: str,
+        holder: str,
+    ) -> None:
+        """Free a lease this holder has; a lease another holder took over is left alone."""
+        collection = await self._locks()
+        await collection.delete_one({"_id": name, "holder": holder})
+
     async def ensure_indexes(
         self,
         retention_days: int,
@@ -238,16 +278,48 @@ class BrainRepository:
 
     async def mark_shared(
         self,
-        search_ids: list[str],
+        records: list[SearchRecord],
         when: datetime,
     ) -> None:
-        """Record that a share pass joined these searches."""
-        if not search_ids:
+        """Record that a share pass looked at these searches, and the use case each joined."""
+        if not records:
             return
         collection = await self._searches()
-        await collection.update_many(
-            {"search_id": {"$in": search_ids}}, {"$set": {"shared_at": when}}
-        )
+        updates = [
+            UpdateOne(
+                {"search_id": record.search_id},
+                {"$set": {"shared_at": when, "use_case_id": record.use_case_id}},
+            )
+            for record in records
+        ]
+        await collection.bulk_write(updates, ordered=False)
+
+    async def shared_records(
+        self,
+        caller: str,
+    ) -> list[SearchRecord]:
+        """The caller's searches that a share pass has looked at."""
+        collection = await self._searches()
+        query = {"caller": caller, "shared_at": {"$ne": None}}
+        return [_record(doc) async for doc in collection.find(query, SEARCH_PROJECTION)]
+
+    async def use_cases_with_user(
+        self,
+        key: str,
+    ) -> list[SharedUseCase]:
+        """Every shared use case that lists this hashed caller."""
+        collection = await self._use_cases()
+        return [_use_case(doc) async for doc in collection.find({"users": key}, SEARCH_PROJECTION)]
+
+    async def delete_use_cases_by_id(
+        self,
+        use_case_ids: list[str],
+    ) -> None:
+        """Delete these shared use cases."""
+        if not use_case_ids:
+            return
+        collection = await self._use_cases()
+        await collection.delete_many({"use_case_id": {"$in": use_case_ids}})
 
     async def load_use_cases(
         self,

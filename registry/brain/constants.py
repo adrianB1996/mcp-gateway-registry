@@ -4,6 +4,12 @@ SEARCHES_COLLECTION: str = "brain_searches"
 USE_CASES_COLLECTION: str = "brain_use_cases"
 SKILL_LINKS_COLLECTION: str = "brain_skill_links"
 SKILL_READS_COLLECTION: str = "brain_skill_reads"
+LOCKS_COLLECTION: str = "brain_locks"
+# The lease one registry process holds while it runs learning and share passes,
+# or removes a caller from the shared use cases.
+PASS_LOCK: str = "brain-passes"
+# Seconds between tries for the pass lock while a caller waits to delete their history.
+LOCK_RETRY_SECONDS: float = 0.5
 AUDIT_COLLECTION: str = "audit_events"
 MCP_ACCESS_LOG_TYPE: str = "mcp_server_access"
 TOOLS_CALL_METHOD: str = "tools/call"

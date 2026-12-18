@@ -3,17 +3,22 @@
 import asyncio
 import contextlib
 import logging
+import os
 import secrets
+import socket
 import time
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..core.config import settings
 from .access import visible_skill, visible_tools
 from .constants import (
+    LOCK_RETRY_SECONDS,
     NO_USER_NAMES,
     OUTCOME_SUCCEEDED,
     OUTCOME_UNUSED,
+    PASS_LOCK,
     SEARCH_ID_BYTES,
     SEARCH_ID_PREFIX,
     SKILL_MIN_COVER,
@@ -39,8 +44,10 @@ from .schemas import (
     UseCase,
 )
 from .shared import (
+    caller_key,
     hybrid_scores,
     join_records,
+    remove_caller,
     shared_entries,
     visible,
 )
@@ -53,6 +60,10 @@ from .skills import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class BrainBusyError(Exception):
+    """Another registry process held the pass lock for longer than the caller could wait."""
 
 
 def _caller(
@@ -76,6 +87,11 @@ def _gateway_paths() -> set[str]:
     return {path.strip() for path in settings.brain_gateway_server_paths.split(",") if path.strip()}
 
 
+def _lock_holder() -> str:
+    """A name for this process's hold on the pass lock, unique across registry copies."""
+    return f"{socket.gethostname()}-{os.getpid()}-{secrets.token_hex(4)}"
+
+
 class BrainService:
     """Personal memory, and shared use cases when they are on, for one registry process."""
 
@@ -90,6 +106,31 @@ class BrainService:
         self._use_cases_read_at: float | None = None
         self._skill_links: list[SkillLinks] = []
         self._skill_links_read_at: float | None = None
+        self._holder = _lock_holder()
+
+    @contextlib.asynccontextmanager
+    async def _pass_lock(
+        self,
+        wait_seconds: float = 0.0,
+    ) -> AsyncIterator[bool]:
+        """Hold the pass lock while the block runs; yields False if another process has it.
+
+        Learning and share passes, and edits to shared use cases, run in one registry
+        process at a time: two share passes at once write duplicate use cases.
+        """
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            held = await self._repository.try_lock(
+                PASS_LOCK, self._holder, settings.brain_pass_lock_seconds, datetime.now(UTC)
+            )
+            if held or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(LOCK_RETRY_SECONDS)
+        try:
+            yield held
+        finally:
+            if held:
+                await self._repository.release_lock(PASS_LOCK, self._holder)
 
     async def _ensure_indexes(self) -> None:
         if not self._indexes_ready:
@@ -221,8 +262,15 @@ class BrainService:
         return await self._repository.load_use_cases(settings.brain_shared_max_use_cases)
 
     async def delete_use_cases(self) -> int:
-        """Delete every shared use case, so sharing starts again from the searches kept."""
-        deleted = await self._repository.delete_use_cases()
+        """Delete every shared use case, so sharing starts again from the searches kept.
+
+        Raises:
+            BrainBusyError: A pass in another registry process outlasted the wait.
+        """
+        async with self._pass_lock(settings.brain_delete_wait_seconds) as held:
+            if not held:
+                raise BrainBusyError("A learning or share pass is running; try again shortly")
+            deleted = await self._repository.delete_use_cases()
         self._use_cases, self._use_cases_read_at = [], None
         return deleted
 
@@ -230,7 +278,22 @@ class BrainService:
         self,
         now: datetime | None = None,
     ) -> ShareResult:
-        """Join learned successful searches that had a use case into shared use cases."""
+        """Join learned successful searches that had a use case into shared use cases.
+
+        Skipped, with ``skipped`` set, when another registry process holds the pass lock.
+        """
+        async with self._pass_lock() as held:
+            if not held:
+                logger.info("Brain share pass skipped: another registry process is running one")
+                return ShareResult(
+                    searches_joined=0, use_cases_created=0, use_cases=0, visible=0, skipped=True
+                )
+            return await self._share_pass(now)
+
+    async def _share_pass(
+        self,
+        now: datetime | None,
+    ) -> ShareResult:
         now = now or datetime.now(UTC)
         await self._ensure_indexes()
         started = time.perf_counter()
@@ -246,7 +309,7 @@ class BrainService:
         )
         changed = [uc for uc in use_cases if uc.use_case_id not in before or uc.updated_at == now]
         await self._repository.save_use_cases(changed)
-        await self._repository.mark_shared([r.search_id for r in records], now)
+        await self._repository.mark_shared(records, now)
         self._use_cases, self._use_cases_read_at = use_cases, time.monotonic()
         result = ShareResult(
             searches_joined=len(joined),
@@ -262,7 +325,28 @@ class BrainService:
         self,
         now: datetime | None = None,
     ) -> LearnResult:
-        """Match every caller's audited tool calls to their searches whose chains have closed."""
+        """Match every caller's audited tool calls to their searches whose chains have closed.
+
+        Skipped, with ``skipped`` set, when another registry process holds the pass lock.
+        """
+        async with self._pass_lock() as held:
+            if not held:
+                logger.info("Brain learning pass skipped: another registry process is running one")
+                return LearnResult(
+                    callers=0,
+                    searches_learned=0,
+                    succeeded=0,
+                    failed=0,
+                    unused=0,
+                    still_open=0,
+                    skipped=True,
+                )
+            return await self._learn_pass(now)
+
+    async def _learn_pass(
+        self,
+        now: datetime | None,
+    ) -> LearnResult:
         now = now or datetime.now(UTC)
         await self._ensure_indexes()
         started = time.perf_counter()
@@ -445,11 +529,36 @@ class BrainService:
         self,
         user_context: dict,
     ) -> int:
-        """Delete the caller's own search history; returns how many records went."""
+        """Delete the caller's own search history, and take them out of shared use cases.
+
+        Their shared searches are subtracted from the use cases they joined and
+        their hashed name removed from every use case, before their searches go,
+        so a deletion stopped halfway can simply be run again.
+
+        Returns:
+            How many search records went.
+
+        Raises:
+            BrainBusyError: A pass in another registry process outlasted the wait.
+        """
         caller = _caller(user_context)
         if caller is None:
             return 0
-        return await self._repository.delete_caller(caller)
+        async with self._pass_lock(settings.brain_delete_wait_seconds) as held:
+            if not held:
+                raise BrainBusyError("A learning or share pass is running; try again shortly")
+            records = await self._repository.shared_records(caller)
+            use_cases = await self._repository.use_cases_with_user(caller_key(caller))
+            changed, emptied = remove_caller(use_cases, records, caller, datetime.now(UTC))
+            await self._repository.save_use_cases(changed)
+            await self._repository.delete_use_cases_by_id(emptied)
+            deleted = await self._repository.delete_caller(caller)
+        self._use_cases_read_at = None
+        logger.info(
+            f"Brain: deleted {deleted} search records and left {len(changed)} shared use cases, "
+            f"{len(emptied)} emptied"
+        )
+        return deleted
 
     async def _learn_forever(
         self,

@@ -9,7 +9,7 @@ from registry.brain import access
 from registry.brain.learning import Call
 from registry.brain.memory import use_case_terms
 from registry.brain.schemas import SearchRecord, ToolRef, UseCase
-from registry.brain.service import BrainService
+from registry.brain.service import BrainBusyError, BrainService
 
 pytestmark = pytest.mark.unit
 
@@ -163,3 +163,61 @@ class TestUseCaseRecall:
         stored = repository.insert.await_args.args[0]
         assert stored.use_case_vector == [1.0, 0.0]
         assert stored.use_case_terms == use_case.terms
+
+
+def _locked_repository(free: bool) -> AsyncMock:
+    repository = AsyncMock()
+    repository.try_lock.return_value = free
+    repository.use_cases_with_user.return_value = []
+    repository.shared_records.return_value = []
+    repository.delete_caller.return_value = 4
+    return repository
+
+
+class TestPassLock:
+    async def test_learning_is_skipped_while_another_process_holds_the_lock(self):
+        repository = _locked_repository(free=False)
+
+        result = await BrainService(repository).learn()
+
+        assert result.skipped is True
+        repository.callers_to_learn.assert_not_awaited()
+        repository.release_lock.assert_not_awaited()
+
+    async def test_share_is_skipped_while_another_process_holds_the_lock(self):
+        repository = _locked_repository(free=False)
+
+        result = await BrainService(repository).share()
+
+        assert result.skipped is True
+        repository.records_to_share.assert_not_awaited()
+
+    async def test_a_pass_releases_the_lock_when_it_ends(self):
+        repository = _locked_repository(free=True)
+        repository.callers_to_learn.return_value = {}
+
+        result = await BrainService(repository).learn()
+
+        assert result.skipped is False
+        repository.release_lock.assert_awaited_once()
+
+    async def test_deletion_takes_the_caller_out_of_shared_use_cases_under_the_lock(self):
+        repository = _locked_repository(free=True)
+
+        deleted = await BrainService(repository).delete_history({"username": "alice"})
+
+        assert deleted == 4
+        repository.use_cases_with_user.assert_awaited_once()
+        repository.save_use_cases.assert_awaited_once()
+        repository.release_lock.assert_awaited_once()
+
+    async def test_deletion_gives_up_and_deletes_nothing_when_the_lock_stays_held(self):
+        repository = _locked_repository(free=False)
+
+        with (
+            patch("registry.brain.service.settings.brain_delete_wait_seconds", 0.0),
+            pytest.raises(BrainBusyError),
+        ):
+            await BrainService(repository).delete_history({"username": "alice"})
+
+        repository.delete_caller.assert_not_awaited()

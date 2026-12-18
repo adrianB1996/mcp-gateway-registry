@@ -175,6 +175,43 @@ def _join(
     use_case.updated_at = now
 
 
+def _subtract(
+    use_case: SharedUseCase,
+    record: SearchRecord,
+) -> None:
+    """Take one joined search back out of a use case: the reverse of _join, but for users."""
+    n = use_case.records
+    vector = record.use_case_vector or []
+    if n > 1 and len(vector) == len(use_case.vector):
+        use_case.vector = [
+            (old * n - new) / (n - 1) for old, new in zip(use_case.vector, vector, strict=True)
+        ]
+    terms = Counter(use_case.terms)
+    terms.subtract(record.use_case_terms)
+    use_case.terms = {term: count for term, count in terms.items() if count > 0}
+    use_case.records = max(0, n - 1)
+    by_key = {(t.route, t.tool): t for t in use_case.tools}
+    for position, tool_key in enumerate(_record_tools(record)):
+        shared = by_key.get(tool_key)
+        if shared is not None:
+            shared.records = max(0, shared.records - 1)
+            shared.position_sum = max(0.0, shared.position_sum - position)
+
+
+def _drop_user(
+    use_case: SharedUseCase,
+    key: str,
+) -> None:
+    """Remove a hashed caller from a use case and its tools; drop tools nobody is left on."""
+    use_case.users = [user for user in use_case.users if user != key]
+    kept = []
+    for tool in use_case.tools:
+        tool.users = [user for user in tool.users if user != key]
+        if tool.users and tool.records > 0:
+            kept.append(tool)
+    use_case.tools = kept
+
+
 def _nearest(
     use_cases: list[SharedUseCase],
     record: SearchRecord,
@@ -212,8 +249,8 @@ def join_records(
         min_overlap: Jaccard overlap of its tools with the use case's core tools.
 
     Returns:
-        The use cases, the records that were joined or started one, and how
-        many use cases were created.
+        The use cases, the records that were joined or started one (each with
+        its use_case_id set), and how many use cases were created.
     """
     joined: list[SearchRecord] = []
     created = 0
@@ -224,10 +261,12 @@ def join_records(
         key = caller_key(record.caller)
         target = _nearest(use_cases, record, tools, join_score, min_overlap)
         if target is None:
-            use_cases.append(_start(record, key, tools, now))
+            target = _start(record, key, tools, now)
+            use_cases.append(target)
             created += 1
         else:
             _join(target, record, key, tools, now)
+        record.use_case_id = target.use_case_id
         joined.append(record)
     return use_cases, joined, created
 
@@ -320,3 +359,44 @@ def shared_entries(
             )
         )
     return entries
+
+
+def remove_caller(
+    use_cases: list[SharedUseCase],
+    records: list[SearchRecord],
+    caller: str,
+    now: datetime,
+) -> tuple[list[SharedUseCase], list[str]]:
+    """Remove a caller from the shared use cases they joined, for a history deletion.
+
+    Each of the caller's shared searches that names its use case is taken back
+    out of it (count, words, vector and tool counts). The caller's hashed name
+    is then removed from every use case given, which also covers searches
+    shared before searches kept their use case id.
+
+    Args:
+        use_cases: The use cases that list the caller; changed in place.
+        records: The caller's searches that a share pass joined.
+        caller: The caller's username.
+        now: Time of the deletion.
+
+    Returns:
+        The use cases to save, and the ids of those left with no user, search
+        or tool, to delete.
+    """
+    key = caller_key(caller)
+    by_id = {use_case.use_case_id: use_case for use_case in use_cases}
+    for record in records:
+        target = by_id.get(record.use_case_id or "")
+        if target is not None:
+            _subtract(target, record)
+    changed: list[SharedUseCase] = []
+    emptied: list[str] = []
+    for use_case in use_cases:
+        _drop_user(use_case, key)
+        if not use_case.users or use_case.records == 0 or not use_case.tools:
+            emptied.append(use_case.use_case_id)
+        else:
+            use_case.updated_at = now
+            changed.append(use_case)
+    return changed, emptied

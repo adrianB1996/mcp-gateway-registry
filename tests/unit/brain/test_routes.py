@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from registry.api import brain_routes
 from registry.brain.schemas import SharedTool, SharedUseCase, ShareResult
+from registry.brain.service import BrainBusyError
 
 pytestmark = pytest.mark.unit
 
@@ -102,3 +103,22 @@ class TestDeleteUseCases:
 
         assert error.value.status_code == 403
         service.delete_use_cases.assert_not_awaited()
+
+
+class TestBusy:
+    async def test_a_deletion_that_cannot_get_the_pass_lock_returns_503(self, service):
+        service.delete_history = AsyncMock(side_effect=BrainBusyError("busy"))
+
+        with pytest.raises(HTTPException) as error:
+            await brain_routes.delete_my_history(MagicMock(), USER)
+
+        assert error.value.status_code == 503
+        assert "Retry-After" in error.value.headers
+
+    async def test_an_admin_reset_during_a_pass_returns_503(self, service):
+        service.delete_use_cases = AsyncMock(side_effect=BrainBusyError("busy"))
+
+        with pytest.raises(HTTPException) as error:
+            await brain_routes.delete_use_cases(MagicMock(), ADMIN)
+
+        assert error.value.status_code == 503

@@ -70,7 +70,9 @@ With `BRAIN_SHARED_ENABLED=true` as well, the brain also pools callers' successf
 
 The minimum number of callers is the only control on what reaches other callers: nobody reviews a use case. One account, however often it searches, cannot make a use case or a tool visible to others, but `BRAIN_SHARED_MIN_USERS` accounts acting together can. Raise it with the number of users. The eval's poisoning test measures both cases. Each registry process keeps a copy of the use cases, read again every `BRAIN_SHARED_REFRESH_SECONDS` and after a share pass, holding at most `BRAIN_SHARED_MAX_USE_CASES`.
 
-Not built yet from the design: names, descriptions and the editor, the reporting page, dismissing a suggestion, merging and retiring use cases, a rising user floor, and a lease so only one replica runs the share pass. Run one registry replica with sharing on, or set the learning interval to 0 on all but one.
+Not built yet from the design: names, descriptions and the editor, the reporting page, dismissing a suggestion, merging and retiring use cases, and a rising user floor.
+
+**Several registry replicas.** Each replica runs its own timer, but learning and share passes, and every change to shared use cases, run under one lease in the database (`brain_locks_<namespace>`), so one replica at a time does them; another replica's pass in the meantime is skipped and reports `skipped`. Without the lease, two share passes at once wrote duplicate use cases and counted searches twice ([finding 69](../eval_docs/knowledge-graph-search/findings-log.md#69-enterprise-memory-test-phases-1-to-3-recall-stays-flat-at-the-default-limit-access-holds-but-deletion-sharing-throughput-and-several-copies-need-work)). A replica that dies while holding the lease frees it after `BRAIN_PASS_LOCK_SECONDS`. Other replicas see a change to shared use cases within `BRAIN_SHARED_REFRESH_SECONDS`.
 
 ## Skill step tools (experimental)
 
@@ -107,7 +109,7 @@ It stays off by default. In the live test, agents that read a skill missed about
 | Route | Who | What |
 |---|---|---|
 | `POST /api/brain/learn` | admins | Runs a learning pass now and returns its counts |
-| `DELETE /api/brain/searches` | any caller | Deletes the caller's own search records, and with them their memory |
+| `DELETE /api/brain/searches` | any caller | Deletes the caller's own search records, and with them their memory and their part of shared use cases; 503 with `Retry-After` if a pass holds the lease longer than `BRAIN_DELETE_WAIT_SECONDS` |
 | `POST /api/brain/share` | admins | Runs a share pass now and returns its counts (shared use cases on) |
 | `GET /api/brain/use-cases` | admins | Lists shared use cases with their callers, searches and tools as counts, never who searched (shared use cases on) |
 | `DELETE /api/brain/use-cases` | admins | Deletes every shared use case; the next share pass rebuilds them from the searches kept (shared use cases on) |
@@ -122,6 +124,6 @@ All settings are listed in [unified-parameter-reference.md](unified-parameter-re
 
 The searches collection (`brain_searches_<namespace>`) holds each caller's query vectors, use case vectors and hashed use case words, and the tools they used, for `BRAIN_SEARCH_RETENTION_DAYS` (a TTL index). A vector reveals less than the text and more than nothing. The word hashes are unsalted, so anyone who can read the collection can test whether a guessed word or id, such as a customer number, appeared in a caller's use cases. Only the brain's own repository reads the collection, and a caller can delete their history with `DELETE /api/brain/searches`.
 
-Shared use cases (`brain_use_cases_<namespace>`) hold a mean vector, hashed word counts, tool counts and each contributing caller as a truncated, unsalted SHA-256 of the username, which someone who can read the collection could match against a guessed username. Deleting a caller's history does not remove what they already contributed to shared use cases; an admin can clear those with `DELETE /api/brain/use-cases`. What reaches another caller's agent is a use case id, tools that already exist, and counts.
+Shared use cases (`brain_use_cases_<namespace>`) hold a mean vector, hashed word counts, tool counts and each contributing caller as a truncated, unsalted SHA-256 of the username, which someone who can read the collection could match against a guessed username. Deleting a caller's history also takes them out of shared use cases: each of their shared searches is subtracted from the use case it joined (a search keeps that use case's id), and their hashed name is removed from every use case, which also covers searches shared before searches kept the id. A use case left with nobody is deleted. Counts from searches shared before that id was kept stay in until an admin rebuilds with `DELETE /api/brain/use-cases`. What reaches another caller's agent is a use case id, tools that already exist, and counts.
 
 Skill links (`brain_skill_links_<namespace>`) hold each skill's steps and the tools search ranked for them, nothing about callers. Skill reads (`brain_skill_reads_<namespace>`) hold, per audited SKILL.md read, the caller's username, the skill and the tools they called after it, for `BRAIN_SEARCH_RETENTION_DAYS`; deleting a caller's history deletes them too. What reaches another caller's agent from them is a tool and a count of callers.

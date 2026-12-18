@@ -518,6 +518,14 @@ class Settings(BaseSettings):
     brain_shared_max_use_cases: int = Field(default=5000, ge=1)
     # Seconds a process keeps its copy of the use cases before reading them again.
     brain_shared_refresh_seconds: int = Field(default=60, ge=0)
+    # Seconds a registry process may hold the pass lock before another may take it.
+    # Only one process at a time runs the learning and share passes or removes a
+    # caller from the shared use cases; two share passes at once write duplicate
+    # use cases (eval finding 69). A process that dies frees the lock after this.
+    brain_pass_lock_seconds: int = Field(default=600, ge=30)
+    # Seconds a history deletion waits for a running pass before it answers 503.
+    # Keep it under the proxy's read timeout (nginx: 30 s), or the caller gets a 504.
+    brain_delete_wait_seconds: float = Field(default=20.0, ge=0.0)
     # Skill step tools (eval finding 62, experimental). On: a SKILL.md read also
     # returns step_tools, each step of the skill with the tool the registry's own
     # tool search ranks first for it. Works with the brain off. With BRAIN_ENABLED,

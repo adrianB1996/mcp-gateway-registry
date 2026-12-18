@@ -33,6 +33,9 @@ class SearchRecord(BaseModel):
     shared_at: datetime | None = Field(
         default=None, description="When a share pass joined this search to a shared use case"
     )
+    use_case_id: str | None = Field(
+        default=None, description="The shared use case a share pass joined this search to"
+    )
 
 
 class UseCase(BaseModel):
@@ -89,6 +92,9 @@ class LearnResult(BaseModel):
     skill_reads: int = Field(
         default=0, ge=0, description="Skill reads learned, when skill links are on"
     )
+    skipped: bool = Field(
+        default=False, description="True when another registry process held the pass lock"
+    )
 
 
 class SharedTool(BaseModel):
@@ -121,6 +127,9 @@ class ShareResult(BaseModel):
     use_cases_created: int = Field(..., ge=0)
     use_cases: int = Field(..., ge=0, description="Use cases held after the pass")
     visible: int = Field(..., ge=0, description="Use cases with at least the minimum callers")
+    skipped: bool = Field(
+        default=False, description="True when another registry process held the pass lock"
+    )
 
 
 class SkillStep(BaseModel):

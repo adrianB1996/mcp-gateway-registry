@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from pymongo.errors import DuplicateKeyError
 
 from registry.brain import repository as repo_module
 from registry.brain.repository import BrainRepository
@@ -53,6 +54,10 @@ def _get(doc, dotted):
 
 def _matches(doc, query):
     for key, condition in query.items():
+        if key == "$or":
+            if not any(_matches(doc, part) for part in condition):
+                return False
+            continue
         value = _get(doc, key)
         if isinstance(condition, dict):
             if "$in" in condition and value not in condition["$in"]:
@@ -64,6 +69,9 @@ def _matches(doc, query):
             if "$ne" in condition and value == condition["$ne"]:
                 return False
             if "$regex" in condition and not re.search(condition["$regex"], str(value or "")):
+                return False
+        elif isinstance(value, list):
+            if condition not in value:
                 return False
         elif value != condition:
             return False
@@ -116,6 +124,23 @@ class _Collection:
             if _matches(doc, query):
                 doc.update(change["$set"])
 
+    async def find_one_and_update(self, query, change, upsert=False, return_document=None):
+        found = [doc for doc in self.docs if _matches(doc, query)]
+        if found:
+            found[0].update(change["$set"])
+            return dict(found[0])
+        if not upsert:
+            return None
+        if any(doc.get("_id") == query.get("_id") for doc in self.docs):
+            raise DuplicateKeyError("duplicate _id")
+        self.docs.append({"_id": query.get("_id"), **change["$set"]})
+        return dict(self.docs[-1])
+
+    async def delete_one(self, query):
+        found = [doc for doc in self.docs if _matches(doc, query)]
+        if found:
+            self.docs.remove(found[0])
+
     async def delete_many(self, query):
         kept = [doc for doc in self.docs if not _matches(doc, query)]
         deleted, self.docs = len(self.docs) - len(kept), kept
@@ -135,6 +160,7 @@ def collections():
         "brain_use_cases_default": use_cases,
         "brain_skill_links_default": _Collection(),
         "brain_skill_reads_default": _Collection(),
+        "brain_locks_default": _Collection(),
     }
 
     async def _client():
@@ -205,7 +231,7 @@ class TestSharing:
         )
 
         first = await repository.records_to_share(limit=10)
-        await repository.mark_shared(["s1"], START.replace(tzinfo=UTC))
+        await repository.mark_shared(first, START.replace(tzinfo=UTC))
         second = await repository.records_to_share(limit=10)
 
         assert [r.search_id for r in first] == ["s1"]
@@ -353,3 +379,76 @@ class TestSkillLinks:
         )
 
         assert [(r.request_id, r.skill_path) for r in reads] == [("q1", "/skills/month-end-close")]
+
+
+class TestPassLock:
+    async def test_a_second_holder_waits_until_the_first_releases(self, collections):
+        repository = BrainRepository()
+        now = START.replace(tzinfo=UTC)
+
+        first = await repository.try_lock("passes", "copy-1", 600, now)
+        second = await repository.try_lock("passes", "copy-2", 600, now)
+        await repository.release_lock("passes", "copy-1")
+        third = await repository.try_lock("passes", "copy-2", 600, now)
+
+        assert (first, second, third) == (True, False, True)
+
+    async def test_an_expired_lease_can_be_taken_over(self, collections):
+        repository = BrainRepository()
+        now = START.replace(tzinfo=UTC)
+        await repository.try_lock("passes", "copy-1", 60, now)
+
+        taken = await repository.try_lock("passes", "copy-2", 60, now + timedelta(seconds=61))
+
+        assert taken is True
+
+    async def test_a_holder_renews_its_own_lease(self, collections):
+        repository = BrainRepository()
+        now = START.replace(tzinfo=UTC)
+        await repository.try_lock("passes", "copy-1", 60, now)
+
+        assert await repository.try_lock("passes", "copy-1", 60, now + timedelta(seconds=10))
+
+    async def test_release_leaves_another_holder_s_lease_alone(self, collections):
+        repository = BrainRepository()
+        now = START.replace(tzinfo=UTC)
+        await repository.try_lock("passes", "copy-1", 600, now)
+
+        await repository.release_lock("passes", "copy-2")
+
+        assert await repository.try_lock("passes", "copy-2", 600, now) is False
+
+
+class TestSharedLinks:
+    async def test_mark_shared_keeps_the_use_case_each_search_joined(self, collections):
+        repository = BrainRepository()
+        record = _record(0, "s1", outcome="succeeded").model_copy(
+            update={"use_case_vector": [1.0], "use_case_id": "uc_1"}
+        )
+        await repository.insert(record.model_copy(update={"use_case_id": None}))
+
+        await repository.mark_shared([record], START.replace(tzinfo=UTC))
+        shared = await repository.shared_records("alice")
+
+        assert [(r.search_id, r.use_case_id) for r in shared] == [("s1", "uc_1")]
+
+    async def test_finds_and_deletes_use_cases_by_user_and_id(self, collections):
+        repository = BrainRepository()
+        now = START.replace(tzinfo=UTC)
+        mine = SharedUseCase(
+            use_case_id="uc_1",
+            vector=[1.0],
+            users=["k1", "k2"],
+            records=2,
+            created_at=now,
+            updated_at=now,
+        )
+        other = mine.model_copy(update={"use_case_id": "uc_2", "users": ["k2"]})
+        await repository.save_use_cases([mine, other])
+
+        found = await repository.use_cases_with_user("k1")
+        await repository.delete_use_cases_by_id(["uc_1"])
+        left = await repository.use_cases_with_user("k2")
+
+        assert [uc.use_case_id for uc in found] == ["uc_1"]
+        assert [uc.use_case_id for uc in left] == ["uc_2"]

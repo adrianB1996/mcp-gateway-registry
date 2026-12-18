@@ -12,6 +12,7 @@ from registry.brain.shared import (
     caller_key,
     hybrid_scores,
     join_records,
+    remove_caller,
     shared_entries,
 )
 
@@ -206,3 +207,54 @@ class TestServiceSharing:
 
         assert fields["worked_before"] == []
         repository.load_use_cases.assert_not_awaited()
+
+
+class TestRemoveCaller:
+    def test_join_links_each_search_to_its_use_case(self):
+        use_cases, joined, _ = _join([_record(c, CONTRACTOR) for c in ["a", "b"]])
+
+        assert {r.use_case_id for r in joined} == {use_cases[0].use_case_id}
+
+    def test_removing_a_caller_leaves_what_the_others_alone_would_have_built(self):
+        others = [_record(c, CONTRACTOR, minutes=i) for i, c in enumerate(["a", "b", "c"])]
+        leaver = [_record("d", [*CONTRACTOR, "/odd/tool"], text=ONBOARD + " today", minutes=9)]
+        use_cases, joined, _ = _join(others + leaver)
+        expected, _, _ = _join([_record(c, CONTRACTOR, minutes=i) for i, c in enumerate("abc")])
+
+        changed, emptied = remove_caller(
+            use_cases, [r for r in joined if r.caller == "d"], "d", NOW
+        )
+
+        after, before = changed[0], expected[0]
+        assert emptied == []
+        assert (after.users, after.records, after.terms) == (
+            before.users,
+            before.records,
+            before.terms,
+        )
+        assert [(t.tool, t.users, t.records) for t in after.tools] == [
+            (t.tool, t.users, t.records) for t in before.tools
+        ]
+        assert after.vector == pytest.approx(before.vector)
+
+    def test_a_use_case_left_with_nobody_is_deleted(self):
+        use_cases, joined, _ = _join([_record("a", CONTRACTOR)])
+
+        changed, emptied = remove_caller(use_cases, joined, "a", NOW)
+
+        assert (changed, emptied) == ([], [use_cases[0].use_case_id])
+
+    def test_a_search_shared_before_links_existed_still_loses_the_caller_s_name(self):
+        use_cases, _, _ = _join([_record(c, CONTRACTOR) for c in ["a", "b", "c", "d"]])
+
+        changed, _ = remove_caller(use_cases, [], "d", NOW)
+
+        assert caller_key("d") not in changed[0].users
+        assert all(caller_key("d") not in t.users for t in changed[0].tools)
+
+    def test_the_removed_caller_no_longer_counts_toward_the_floor(self):
+        use_cases, joined, _ = _join([_record(c, CONTRACTOR) for c in ["a", "b", "c"]])
+
+        changed, _ = remove_caller(use_cases, [r for r in joined if r.caller == "c"], "c", NOW)
+
+        assert _entries(changed, caller="new") == []

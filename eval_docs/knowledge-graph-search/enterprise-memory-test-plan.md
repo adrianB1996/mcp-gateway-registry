@@ -133,7 +133,7 @@ In [finding 69](findings-log.md#69-enterprise-memory-test-phases-1-to-3-recall-s
 | Access: no team sees another team's tools; a moved user loses them | Pass: 0 of 16 and 0 of 16. |
 | Privacy: no raw text or other usernames | Pass. |
 | Poisoning: from how many attackers the wrong tool shows | From 3, as expected. |
-| Deletion: a deleted user stops counting toward shared use cases | Fail: only an admin rebuild removes them. |
-| Several copies: same memory as one copy | Personal memory: pass. Shared memory: fail (duplicated use cases, double counts). |
+| Deletion: a deleted user stops counting toward shared use cases | Failed; passes since the fix in finding 70 (at once, no rebuild). |
+| Several copies: same memory as one copy | Personal memory: pass. Shared memory failed (duplicated use cases, double counts); passes since the pass lease in finding 70. |
 
 Not covered: a production-sized machine and 50 or more callers at once; phases 4 and 5.
