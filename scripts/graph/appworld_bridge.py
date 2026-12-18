@@ -30,6 +30,7 @@ Usage:
 """
 
 import argparse
+import asyncio
 import json
 import logging
 import sys
@@ -153,6 +154,7 @@ def _build_server(
     client: httpx.AsyncClient,
     apis_url: str,
     recorder: CallRecorder,
+    one_at_a_time: asyncio.Lock,
 ) -> Server:
     tools = [api["tool"] for api in apis.values()]
 
@@ -182,7 +184,11 @@ def _build_server(
         api = apis[params.name]
         request = build_request(apis_url, api["method"], api["path"], arguments)
         try:
-            response = await client.request(**request)
+            # AppWorld's API server breaks on concurrent requests (a SQLite
+            # connection used across threads), and its own client calls one at
+            # a time, so agents' parallel tool calls are queued here.
+            async with one_at_a_time:
+                response = await client.request(**request)
             payload, is_error = _response_payload(response)
         except httpx.HTTPError as error:
             logger.error(f"{app}/{params.name} failed: {error}")
@@ -204,8 +210,9 @@ def build_app(
     """Mount one MCP server per AppWorld app under ``/aw-<app>``."""
     client = httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS)
     security = _security(allowed_hosts)
+    one_at_a_time = asyncio.Lock()
     servers = {
-        app: _build_server(app, info["apis"], client, apis_url, recorder)
+        app: _build_server(app, info["apis"], client, apis_url, recorder, one_at_a_time)
         for app, info in apps.items()
     }
     mounts = [
