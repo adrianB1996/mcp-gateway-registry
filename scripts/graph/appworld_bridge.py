@@ -169,7 +169,10 @@ def _build_server(
         arguments = dict(params.arguments or {})
         known = params.name in apis
         await recorder.record(
-            app, params.name, {k: v for k, v in arguments.items() if k != "access_token"}, known
+            app,
+            params.name,
+            {k: v for k, v in arguments.items() if k not in ("access_token", "password")},
+            known,
         )
         if not known:
             text = f"Unknown tool '{params.name}' on {app}"

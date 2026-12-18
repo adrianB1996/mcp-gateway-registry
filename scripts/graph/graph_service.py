@@ -77,6 +77,10 @@ from registry.brain.constants import (  # noqa: E402
 from registry.brain.learning import Call  # noqa: E402
 from registry.brain.memory import use_case_terms  # noqa: E402
 from registry.brain.schemas import ToolRef  # noqa: E402
+from registry.repositories.documentdb.search_repository import (  # noqa: E402
+    _score_tool_relevance,
+    _tokenize_query,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -340,6 +344,24 @@ class GraphService:
             "annotations": info.get("annotations"),
         }
 
+    def _keyword_tools(self, path: str, query: str, have: list[dict]) -> list[dict]:
+        """The server's tools the registry would attach: any query word in name or text.
+
+        Uses the registry's own rule (``_score_tool_relevance``), so a graph
+        answer carries as many of a server's tools as a registry answer does.
+        """
+        tokens = _tokenize_query(query)
+        names = {t["tool_name"] for t in have}
+        extra = []
+        for listed in self.registry.get(path, {}).get("tool_list") or []:
+            name = listed.get("name", "")
+            score = _score_tool_relevance(name, listed.get("description") or "", tokens)
+            if score > 0 and name not in names:
+                graph_id = self._graph_id(path, name)
+                if graph_id in self._tool_by_id:
+                    extra.append(self._tool_entry(graph_id, score))
+        return have + extra
+
     def _server_entry(self, path: str, score: float, tools: list[dict]) -> dict[str, Any]:
         server = self.registry.get(path, {})
         entry = {k: v for k, v in server.items() if k not in ("tool_list", "metadata")}
@@ -403,7 +425,9 @@ class GraphService:
         picked = _distribute(candidates, limit)
         servers = [
             self._server_entry(
-                paths[n], by_server[paths[n]][0]["relevance_score"], by_server[paths[n]]
+                paths[n],
+                by_server[paths[n]][0]["relevance_score"],
+                self._keyword_tools(paths[n], query, by_server[paths[n]]),
             )
             for kind, n, _ in picked
             if kind == "server"
