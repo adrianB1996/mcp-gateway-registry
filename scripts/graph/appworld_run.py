@@ -61,7 +61,10 @@ DEFAULT_MAX_STEPS: int = 60
 DEFAULT_TIMEOUT_SECONDS: float = 900.0
 DEFAULT_NUM_CTX: int = 32768
 ENV_TIMEOUT_SECONDS: int = 600
-TOKEN_MIN_SECONDS: int = 1200
+# Keycloak's tokens live 300 s and a task can run longer, so a task's token is
+# refreshed every minute while it runs, always with at least two minutes left.
+TOKEN_MIN_SECONDS: int = 120
+TOKEN_REFRESH_SECONDS: float = 60.0
 TASK_PROMPT: str = """I am {first_name} {last_name} (email {email}, phone {phone_number}). It is now {datetime}.
 
 {instruction}
@@ -129,8 +132,21 @@ def measures(
     }
 
 
+async def _refresh_token(
+    token_fn: Any,
+) -> None:
+    """Keep the agent's token fresh while a task runs."""
+    from brain_eval.run_tasks import load_eval_agent
+
+    agent_module = load_eval_agent()
+    while True:
+        await asyncio.sleep(TOKEN_REFRESH_SECONDS)
+        agent_module.agent_settings.auth_token = await asyncio.to_thread(token_fn)
+
+
 async def _run_one(
     agent_fn: Any,
+    token_fn: Any,
     args: argparse.Namespace,
     task_id: str,
 ) -> dict[str, Any]:
@@ -140,10 +156,13 @@ async def _run_one(
     )["output"]
     started = time.perf_counter()
     run = None
+    refresher = asyncio.create_task(_refresh_token(token_fn))
     try:
         run = await asyncio.wait_for(agent_fn(task_prompt(loaded)), timeout=args.timeout)
     except TimeoutError:
         logger.warning(f"{task_id}: timed out after {args.timeout:.0f} s")
+    finally:
+        refresher.cancel()
     seconds = time.perf_counter() - started
     try:
         evaluation = _post(
@@ -163,11 +182,15 @@ async def _run(
 
     gateway_client.GATEWAY_SERVER_PATH = args.gateway_path
     source = TokenSource(load_client_credentials(args.caller_credentials))
+
+    def token_fn() -> str:
+        return source.token(TOKEN_MIN_SECONDS)
+
     agent_fn, _ = await build_gateway_agent(
         "ollama",
         args.model,
         args.registry_url,
-        lambda: source.token(TOKEN_MIN_SECONDS),
+        token_fn,
         args.max_steps,
         args.num_ctx,
         args.num_batch,
@@ -181,7 +204,7 @@ async def _run(
     for number, task_id in enumerate(ids, 1):
         if task_id in done:
             continue
-        result = await _run_one(agent_fn, args, task_id)
+        result = await _run_one(agent_fn, token_fn, args, task_id)
         passed += result["success"]
         with args.output.open("a", encoding="utf-8") as out:
             out.write(json.dumps(result) + "\n")

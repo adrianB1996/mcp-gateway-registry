@@ -255,3 +255,22 @@ Completion per run was 0.114, 0.045 and 0.068 for tool-level search, 0.068, 0.02
 - **A graph search takes longer**: about 1.3 s at the service against about 0.5 s for the registry, mostly embedding the query on the CPU. Per task the difference is within noise.
 
 Two setup facts for later runs. The auth server relays a caller's token only to the built-in gateway server (`_INTERNAL_INGRESS_RELAY_SERVERS`), by design, so a gateway copy searches with the gateway's own M2M client and `graph_service.py --caller` names the learning caller; each graph setup gets one caller. And the registry's SSRF guard blocks container names it does not know, so each copy is published on a host loopback port and registered at `host.docker.internal`, which the allowlist already holds; the guard was not changed.
+
+## 17. On the 535 real and AppWorld servers, one registry search answer is larger than the local model's context (2026-12-18)
+
+AppWorld setup (step 5) put AppWorld's 10 apps (453 APIs, as servers `aw-<app>`) among the 525 real servers of the MCP-Atlas runs. The first pilot task (dev split, tool-level search, `gemma4:12b` with a 32,768-token context) ran 900 s without one app call. Run again locally, the agent searched for its music app once, then repeated an unrelated search until its step limit.
+
+The cause is the size of the search answer. For the agent's first query, the gateway's `search_registry` returned:
+
+| Results asked | Characters | Servers | Tools attached per server |
+|---|---|---|---|
+| 5 | 97,619 | 3 | 18, 42, 44 |
+| 10 (the tool's default) | 156,604 | 6 | 18, 42, 44, 3, 32, 43 |
+
+The registry attaches to each server every tool whose name or description holds any query word (`_score_tool_relevance`), each with its full input schema, about 1 to 2 KB a tool. Common words in a query ("library", "data") match dozens of tools on large servers. At about four characters a token, one answer is 25,000 to 40,000 tokens, so Ollama drops the start of the conversation (the system prompt and the task) and the model loses the task.
+
+- **Tool-level search as it stands cannot be tested on this corpus with a 32k-context local model**, and the 12 GB GPU cannot hold a context large enough for these answers.
+- **This is a property of the registry's answer, not of AppWorld**: the biggest entries were real servers, not AppWorld apps. The 44 enterprise tasks of finding 16 have short tool descriptions and did not hit it.
+- The graph service attaches the same keyword-matched tools (to keep answer sizes equal), so its answers would overflow the same way.
+
+So the AppWorld comparison needs a decision before the pilot can say anything about the model or the searches.
