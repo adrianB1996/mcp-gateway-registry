@@ -162,6 +162,10 @@ async def _run_one(
         run = await asyncio.wait_for(agent_fn(task_prompt(loaded)), timeout=args.timeout)
     except TimeoutError:
         logger.warning(f"{task_id}: timed out after {args.timeout:.0f} s")
+    except Exception as error:
+        # A model fault (for example Ollama stopping a looping reply) fails the
+        # task, not the run.
+        logger.error(f"{task_id}: agent failed: {type(error).__name__}: {error}")
     finally:
         refresher.cancel()
     seconds = time.perf_counter() - started
