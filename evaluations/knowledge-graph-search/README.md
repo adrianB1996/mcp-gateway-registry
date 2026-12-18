@@ -34,6 +34,8 @@ The retrieval gain does not reach the agent: its own queries already found most 
 
 | Date | Run | Kind | Model | Result |
 |---|---|---|---|---|
+| 2026-12-18 | [pr1-core-tooldocs-on](runs/2026-12-18-pr1-core-tooldocs-on/run.md) | Retrieval, core corpus, upstream main 1c350957 plus tool-level search, tool documents on, no skills | `all-MiniLM-L6-v2` | Top-1 0.868 against 0.726, NDCG@10 0.894 against 0.831; tool capability top-1 0.89 against 0.31. Finding 71 |
+| 2026-12-18 | [pr1-core-tooldocs-off](runs/2026-12-18-pr1-core-tooldocs-off/run.md) | Retrieval, core corpus, upstream main 1c350957 plus tool-level search, tool documents off (upstream's search), no skills | `all-MiniLM-L6-v2` | Top-1 0.726, NDCG@10 0.831; collision ladder top-1 0.53 at every level. Finding 71 |
 | 2026-11-28 | [retrieval-arm-a-core](runs/2026-11-28-retrieval-arm-a-core/run.md) | Retrieval | none | See current baselines |
 | 2026-11-28 | [tasks-arm-a-qwen3-8b](runs/2026-11-28-tasks-arm-a-qwen3-8b/run.md) | Whole tasks, 222 | `qwen3:8b` | Completion 0.37; no three-tool task completed |
 | 2026-11-29 | [model-bakeoff](runs/2026-11-29-model-bakeoff/run.md) | Whole tasks, 45 | four models | `nemotron-3.5-lightning` 0.69, `qwen3.6:35b` 0.62, `qwen3:8b` 0.33; `nemotron-3.5-lightning` chosen |
