@@ -65,6 +65,7 @@ ENV_TIMEOUT_SECONDS: int = 600
 # refreshed every minute while it runs, always with at least two minutes left.
 TOKEN_MIN_SECONDS: int = 120
 TOKEN_REFRESH_SECONDS: float = 60.0
+SAVE_CODE: str = "pass"
 TASK_PROMPT: str = """I am {first_name} {last_name} (email {email}, phone {phone_number}). It is now {datetime}.
 
 {instruction}
@@ -165,6 +166,10 @@ async def _run_one(
         refresher.cancel()
     seconds = time.perf_counter() - started
     try:
+        # AppWorld writes a task's final databases to disk only at the end of its
+        # own code step, and the evaluator reads them from disk. Calls through the
+        # bridge never run that step, so one empty step saves the end state.
+        _post(f"{args.env_url}/execute", {"task_id": task_id, "code": SAVE_CODE})
         evaluation = _post(
             f"{args.env_url}/evaluate", {"task_id": task_id, "suppress_errors": True}
         )["output"]
