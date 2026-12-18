@@ -120,3 +120,20 @@ Synthetic searches are built from the registry's own tool embeddings: 300 "jobs"
 ### Phase 3 run
 
 The same synthetic workload (200 users, 10 new searches each with audit calls) is learned twice from the same starting state: once by one learning pass, once by two passes started at the same time on the same database. Pass: every search ends with the same outcome and the same tools used, and the shared use cases (shared memory on) have the same tools and counts. Recorded: the time and the duplicated work.
+
+### Results of phases 1 to 3 (2026-12-18)
+
+In [finding 69](findings-log.md#69-enterprise-memory-test-phases-1-to-3-recall-stays-flat-at-the-default-limit-access-holds-but-deletion-sharing-throughput-and-several-copies-need-work). Against the pass marks:
+
+| Pass mark | Result |
+|---|---|
+| (a) memory adds at most 50 ms at the slowest 5%, 50 callers at once | Not measurable on this PC: search alone times out at 50 callers. At one caller memory adds about 0.06 to 0.14 s, more than the mark. |
+| (b) learning pass for 1,000 users under 15 minutes | Pass: 6.8 s. |
+| (c) expired searches removed | Pass. |
+| Access: no team sees another team's tools; a moved user loses them | Pass: 0 of 16 and 0 of 16. |
+| Privacy: no raw text or other usernames | Pass. |
+| Poisoning: from how many attackers the wrong tool shows | From 3, as expected. |
+| Deletion: a deleted user stops counting toward shared use cases | Fail: only an admin rebuild removes them. |
+| Several copies: same memory as one copy | Personal memory: pass. Shared memory: fail (duplicated use cases, double counts). |
+
+Not covered: a production-sized machine and 50 or more callers at once; phases 4 and 5.
