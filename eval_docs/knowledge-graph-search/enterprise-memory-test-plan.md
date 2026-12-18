@@ -92,3 +92,31 @@ Phases 1 to 3 need no language model and can run first. Any registry change they
 ## Ready for a company rollout when
 
 Phases 1 to 3 pass, Phase 4 shows newcomers gain without outsiders losing, and Phase 5 shows no drop in completion (a gain is the goal, but no harm is the bar for turning shared memory on).
+
+## Phases 1 to 3 as run, fixed before the runs (2026-12-18)
+
+Common setup: the local stack (`brain-eval-*`), memory on, the 525 real servers registered. Synthetic users and audit events are written straight into the database, tagged so they can be removed afterwards; real test callers are new local machine accounts (`memload-*`), so every search goes through the real login, nginx and search endpoint. The registry is restored after each phase. One PC: timings are compared memory on against off on the same machine; absolute numbers will differ on production hardware.
+
+Synthetic searches are built from the registry's own tool embeddings: 300 "jobs", each a real tool and its embedding, and each search a job's vector with a small random change, the job's tool as what was used, and a use case. Background users each hold 50 learned searches.
+
+### Phase 1 runs
+
+1. **History size.** Search time (`POST /api/search/semantic`, with a use case, 10 results) for callers holding 0, 500, 5,000 and 20,000 learned searches, at recall limits 20,000 and 500, plus memory off. 100 searches each, one at a time, the same queries for every caller.
+2. **Users at once.** 1, 10 and 50 callers searching together, each holding 500 learned searches, limit 500, with 10,000 background users (500,000 searches) in the database. The same with no history, and with memory off.
+3. **Database size.** 10 callers at once with 0, 1,000 and 10,000 background users.
+4. **Learning pass.** 100 and 1,000 active users, each with 10 new searches and 3 tool calls after each in the audit log, with the background users present; one learning pass started by `POST /api/brain/learn`, timed.
+5. **Share pass.** Shared memory on; one share pass over 1,000 users' learned searches, timed.
+6. **Expiry.** The 90-day expiry index exists, and searches dated 91 days back are removed by the database.
+
+**Pass marks.** (a) At limit 500, memory adds at most 50 ms to the slowest 5% of searches with 50 callers at once and 10,000 background users. (b) A learning pass for 1,000 active users finishes in under 15 minutes, its interval. (c) Expired searches are removed. The history-size runs have no mark: they show where the time goes as history grows.
+
+### Phase 2 runs
+
+1. **Access.** Two new groups: team A may use 5 real servers, team B 5 others. Three team A callers build memory on their servers (searches through the real endpoint, tool calls in the audit log), with shared memory on and a share pass. Pass: team B callers searching the same jobs are shown no team A tool, in `worked_before` or anywhere in the response. Then one team A caller is moved to team B. Pass: their own memory no longer shows team A tools.
+2. **Privacy.** Pass: the stored shared use cases and every search response hold no raw query text and no username of another user.
+3. **Poisoning.** For one job, 5 honest callers use the right tool; then 1, 3 and 5 attackers search the same job and use a wrong tool. After a share pass, a new caller searches it. Recorded: from how many attackers the wrong tool is offered. Expected from the 3-user floor: from 3. The two defences named above (a floor across teams, admin approval) do not exist in the code; they are not tested here.
+4. **Deletion.** A caller who counted toward a shared use case deletes their history (`DELETE` on their own history), then a share pass runs. Pass: they no longer count toward it.
+
+### Phase 3 run
+
+The same synthetic workload (200 users, 10 new searches each with audit calls) is learned twice from the same starting state: once by one learning pass, once by two passes started at the same time on the same database. Pass: every search ends with the same outcome and the same tools used, and the shared use cases (shared memory on) have the same tools and counts. Recorded: the time and the duplicated work.
