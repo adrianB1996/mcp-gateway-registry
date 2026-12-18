@@ -21,6 +21,7 @@ from .constants import (
     PASS_LOCK,
     SEARCH_ID_BYTES,
     SEARCH_ID_PREFIX,
+    SHARE_BATCH_PAUSE_SECONDS,
     SKILL_MIN_COVER,
     SKILL_SEARCH_RESULTS,
 )
@@ -85,6 +86,20 @@ def _chain_rule() -> ChainRule:
 
 def _gateway_paths() -> set[str]:
     return {path.strip() for path in settings.brain_gateway_server_paths.split(",") if path.strip()}
+
+
+def _add_batch(
+    total: ShareResult,
+    batch: ShareResult,
+) -> ShareResult:
+    """A share pass's running totals after one more batch."""
+    return ShareResult(
+        searches_joined=total.searches_joined + batch.searches_joined,
+        use_cases_created=total.use_cases_created + batch.use_cases_created,
+        use_cases=batch.use_cases,
+        visible=batch.visible,
+        batches=total.batches + 1,
+    )
 
 
 def _lock_holder() -> str:
@@ -280,25 +295,42 @@ class BrainService:
     ) -> ShareResult:
         """Join learned successful searches that had a use case into shared use cases.
 
-        Skipped, with ``skipped`` set, when another registry process holds the pass lock.
+        Runs batches of ``BRAIN_SHARED_BATCH_SIZE`` searches until none wait or the
+        pass has run ``BRAIN_SHARED_PASS_SECONDS``. It holds the pass lock for one
+        batch at a time and pauses between batches, so a history deletion waits
+        for one batch, not the whole pass. Skipped, with ``skipped`` set, when
+        another registry process holds the lock at the start.
         """
-        async with self._pass_lock() as held:
-            if not held:
-                logger.info("Brain share pass skipped: another registry process is running one")
-                return ShareResult(
-                    searches_joined=0, use_cases_created=0, use_cases=0, visible=0, skipped=True
-                )
-            return await self._share_pass(now)
+        started = time.monotonic()
+        total = ShareResult(searches_joined=0, use_cases_created=0, use_cases=0, visible=0)
+        while True:
+            async with self._pass_lock() as held:
+                if not held:
+                    break
+                batch, fetched = await self._share_batch(now)
+            total = _add_batch(total, batch)
+            total.more_waiting = fetched >= settings.brain_shared_batch_size
+            if not total.more_waiting:
+                break
+            if time.monotonic() - started >= settings.brain_shared_pass_seconds:
+                logger.info("Brain share pass reached its time limit with searches still waiting")
+                break
+            await asyncio.sleep(SHARE_BATCH_PAUSE_SECONDS)
+        if total.batches == 0:
+            logger.info("Brain share pass skipped: another registry process is running one")
+            total.skipped = True
+        return total
 
-    async def _share_pass(
+    async def _share_batch(
         self,
         now: datetime | None,
-    ) -> ShareResult:
+    ) -> tuple[ShareResult, int]:
+        """Join one batch of waiting searches; returns the result and how many were read."""
         now = now or datetime.now(UTC)
         await self._ensure_indexes()
         started = time.perf_counter()
         use_cases = await self._repository.load_use_cases(settings.brain_shared_max_use_cases)
-        records = await self._repository.records_to_share(settings.brain_max_records)
+        records = await self._repository.records_to_share(settings.brain_shared_batch_size)
         before = {uc.use_case_id for uc in use_cases}
         use_cases, joined, created = join_records(
             records,
@@ -318,8 +350,8 @@ class BrainService:
             visible=sum(1 for uc in use_cases if visible(uc, settings.brain_shared_min_users)),
         )
         elapsed = time.perf_counter() - started
-        logger.info(f"Brain share pass in {elapsed:.1f} s: {result.model_dump()}")
-        return result
+        logger.info(f"Brain share batch in {elapsed:.1f} s: {result.model_dump()}")
+        return result, len(records)
 
     async def learn(
         self,

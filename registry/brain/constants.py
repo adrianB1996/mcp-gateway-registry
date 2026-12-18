@@ -10,6 +10,9 @@ LOCKS_COLLECTION: str = "brain_locks"
 PASS_LOCK: str = "brain-passes"
 # Seconds between tries for the pass lock while a caller waits to delete their history.
 LOCK_RETRY_SECONDS: float = 0.5
+# Seconds a share pass waits between batches, with the pass lock free, so a waiting
+# history deletion (which tries every LOCK_RETRY_SECONDS) can take it.
+SHARE_BATCH_PAUSE_SECONDS: float = 1.0
 AUDIT_COLLECTION: str = "audit_events"
 MCP_ACCESS_LOG_TYPE: str = "mcp_server_access"
 TOOLS_CALL_METHOD: str = "tools/call"

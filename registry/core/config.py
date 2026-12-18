@@ -518,6 +518,12 @@ class Settings(BaseSettings):
     brain_shared_max_use_cases: int = Field(default=5000, ge=1)
     # Seconds a process keeps its copy of the use cases before reading them again.
     brain_shared_refresh_seconds: int = Field(default=60, ge=0)
+    # A share pass joins waiting searches in batches of this many, holding the pass
+    # lock for one batch at a time, and keeps going until none wait or the pass has
+    # run for the time limit; the rest wait for the next pass (eval finding 69: one
+    # batch of 500 per pass left a backlog of 11,500 searches 24 passes deep).
+    brain_shared_batch_size: int = Field(default=200, ge=1)
+    brain_shared_pass_seconds: float = Field(default=300.0, gt=0)
     # Seconds a registry process may hold the pass lock before another may take it.
     # Only one process at a time runs the learning and share passes or removes a
     # caller from the shared use cases; two share passes at once write duplicate

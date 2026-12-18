@@ -258,3 +258,62 @@ class TestRemoveCaller:
         changed, _ = remove_caller(use_cases, [r for r in joined if r.caller == "c"], "c", NOW)
 
         assert _entries(changed, caller="new") == []
+
+
+def _backlog_repository(batches):
+    """A repository whose waiting searches come out in the given batches, then none."""
+    repository = AsyncMock()
+    repository.try_lock.return_value = True
+    repository.load_use_cases.return_value = []
+    repository.records_to_share.side_effect = [*batches, []]
+    return repository
+
+
+class TestShareBatches:
+    async def test_a_backlog_is_joined_in_one_pass_one_batch_at_a_time(self):
+        callers = [f"u{i}" for i in range(5)]
+        batches = [[_record(c, CONTRACTOR, minutes=i)] for i, c in enumerate(callers)]
+        repository = _backlog_repository(batches)
+
+        with (
+            patch("registry.brain.service.settings.brain_shared_batch_size", 1),
+            patch("registry.brain.service.SHARE_BATCH_PAUSE_SECONDS", 0),
+        ):
+            result = await BrainService(repository).share(now=NOW)
+
+        assert (result.searches_joined, result.batches, result.more_waiting) == (5, 6, False)
+        assert repository.release_lock.await_count == 6
+
+    async def test_the_pass_stops_at_its_time_limit_with_searches_still_waiting(self):
+        repository = _backlog_repository([[_record("a", CONTRACTOR)], [_record("b", CONTRACTOR)]])
+
+        with (
+            patch("registry.brain.service.settings.brain_shared_batch_size", 1),
+            patch("registry.brain.service.settings.brain_shared_pass_seconds", 1e-9),
+        ):
+            result = await BrainService(repository).share(now=NOW)
+
+        assert (result.searches_joined, result.batches, result.more_waiting) == (1, 1, True)
+
+    async def test_another_process_taking_the_lock_between_batches_ends_the_pass(self):
+        repository = _backlog_repository([[_record("a", CONTRACTOR)], [_record("b", CONTRACTOR)]])
+        repository.try_lock.side_effect = [True, False]
+
+        with (
+            patch("registry.brain.service.settings.brain_shared_batch_size", 1),
+            patch("registry.brain.service.SHARE_BATCH_PAUSE_SECONDS", 0),
+        ):
+            result = await BrainService(repository).share(now=NOW)
+
+        assert (result.batches, result.skipped, result.more_waiting) == (1, False, True)
+
+    async def test_the_pass_reads_its_own_batch_size_not_the_recall_limit(self):
+        repository = _backlog_repository([])
+
+        with (
+            patch("registry.brain.service.settings.brain_shared_batch_size", 7),
+            patch("registry.brain.service.settings.brain_max_records", 500),
+        ):
+            await BrainService(repository).share(now=NOW)
+
+        assert repository.records_to_share.await_args.args[0] == 7

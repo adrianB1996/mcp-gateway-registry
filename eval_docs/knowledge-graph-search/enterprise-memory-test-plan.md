@@ -135,5 +135,6 @@ In [finding 69](findings-log.md#69-enterprise-memory-test-phases-1-to-3-recall-s
 | Poisoning: from how many attackers the wrong tool shows | From 3, as expected. |
 | Deletion: a deleted user stops counting toward shared use cases | Failed; passes since the fix in finding 70 (at once, no rebuild). |
 | Several copies: same memory as one copy | Personal memory: pass. Shared memory failed (duplicated use cases, double counts); passes since the pass lease in finding 70. |
+| Share pass keeps up with a backlog (not a pass mark; found in phase 1) | 11,500 waiting searches took 24 passes; since the batched share pass in finding 70, 2 passes. |
 
 Not covered: a production-sized machine and 50 or more callers at once; phases 4 and 5.

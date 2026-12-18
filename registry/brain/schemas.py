@@ -130,6 +130,10 @@ class ShareResult(BaseModel):
     skipped: bool = Field(
         default=False, description="True when another registry process held the pass lock"
     )
+    batches: int = Field(default=0, ge=0, description="Batches of waiting searches joined")
+    more_waiting: bool = Field(
+        default=False, description="True when the pass stopped with searches still waiting"
+    )
 
 
 class SkillStep(BaseModel):
