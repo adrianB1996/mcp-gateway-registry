@@ -70,6 +70,22 @@ def merge_round_robin(
     return merged[:limit]
 
 
+def load_skills(
+    path: Path,
+) -> list[dict]:
+    """Load skills with full tool ids.
+
+    The history skills are a list naming MCP-Atlas tools as ``server/tool``; drafted
+    skills (``coldstart_skills.py``) are a dict whose ``skills`` already hold full ids.
+    """
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        return data["skills"]
+    for skill in data:
+        skill["tools"] = [ATLAS_TOOL_PREFIX + tool for tool in skill["tools"]]
+    return data
+
+
 def usage_links(
     tasks: list[dict],
 ) -> dict[str, dict[str, float]]:
@@ -223,13 +239,18 @@ def _graph_runner(
     embed = _minilm_embedder(DEFAULT_MINILM_PATH, MINILM_CACHE_FILE)
     # One batch for every query, so the cache file is written once, not per query.
     embed(sorted(set(queries)))
-    skills = json.loads(args.skills.read_text(encoding="utf-8"))
-    for skill in skills:
-        skill["tools"] = [ATLAS_TOOL_PREFIX + tool for tool in skill["tools"]]
+    skills = load_skills(args.skills)
+    if args.link_skills:
+        # Cold start: links come from drafted skills, not from history tasks.
+        link_tasks = [
+            {"gold": skill["tools"], "calls": skill["tools"]}
+            for skill in load_skills(args.link_skills)
+        ]
+        links = usage_links(link_tasks)
+    else:
+        links = usage_links(history)
     search = GraphSearch(snapshot, extraction, embed)
-    return GraphRunner(
-        search, skills, usage_links(history), embed, not args.no_skills, not args.no_usage
-    )
+    return GraphRunner(search, skills, links, embed, not args.no_skills, not args.no_usage)
 
 
 def _registry_runner(args: argparse.Namespace) -> RegistryRunner:
@@ -265,6 +286,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--no-usage", action="store_true", help="Variant: no usage links")
     parser.add_argument("--no-skills", action="store_true", help="Variant: no skill boost")
     parser.add_argument("--actions", action="store_true", help="Variant: per-tool actions on")
+    parser.add_argument(
+        "--link-skills",
+        type=Path,
+        help="Build the links from this skills file instead of the history tasks (cold start)",
+    )
     parser.add_argument("--registry-url", default="http://localhost")
     parser.add_argument(
         "--client-credentials",
@@ -296,6 +322,8 @@ def main() -> int:
         "usage": not args.no_usage,
         "skills": not args.no_skills,
         "actions": args.actions,
+        "skills_file": args.skills.name,
+        "links_from": args.link_skills.name if args.link_skills else "history",
     }
     output = {"settings": settings, "results": results}
     args.output.write_text(json.dumps(output, indent=1) + "\n", encoding="utf-8")

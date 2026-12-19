@@ -320,3 +320,30 @@ Before deciding, each test and claim was checked again. What the review found, a
 None of these reverses a result. The claim the evidence supports: on every test that could separate them, graph search did not beat what the registry already has (memory plus the top skill's tools), its detailed parts (per-tool actions) made tool ranking worse, and agent tests showed no gain; whether it would raise completion with a stronger model is untested.
 
 **Decision (step 10):** the graph is not adopted. Its rule in the plan was to keep it only if graph search with feedback beat tool-level search with memory on completion, and that was not shown. Two parts are worth carrying into the registry, each to be tested on fresh queries first: listing the top skill's tools with the memory's tools, and server context (purpose and domain) for picking servers. Two registry fixes came out of the tests: recall memory by vector instead of the latest 500 searches (finding 15), and cap the tools listed inside each server in a search answer (finding 17).
+
+## 20. Cold start: links drafted from the registry export alone do not help; graph search without history is a little ahead of tool-level search (2026-12-19, fixed before the run)
+
+**Setup** (fixed in the plan, "Cold-start links test", and committed before any drafting or scoring): `gemma4:12b` read only the registry export (`snapshot-real.json`) and wrote up to 3 skills per server, each a job using two or more of that server's tools in order. It wrote 1,256 skills for 489 of the 525 servers in 24 minutes (1 server failed): 1,121 on filler servers, 58 on look-alikes, 77 on MCP-Atlas servers. Links were built from those skills by the usage-link rule. Graph search as in finding 11, on the 250 test tasks, with no history in any arm.
+
+| Needed tools in the top 10, per-step search | All 250 | New (154) | Repeated (96) |
+|---|---|---|---|
+| Tool-level search (2026-12-18) | 0.149 | 0.178 | 0.103 |
+| Graph search, no skills, no links (arm 1) | **0.179** | **0.218** | **0.117** |
+| Arm 1 plus drafted skills (arm 2) | 0.121 | 0.145 | 0.083 |
+| Arm 1 plus drafted links (arm 3) | 0.170 | 0.214 | 0.100 |
+| Arm 1 plus both (arm 4) | 0.129 | 0.153 | 0.089 |
+| For reference, with history: graph search (finding 11) | 0.455 | 0.495 | 0.392 |
+| For reference, with history: tool-level search with memory (finding 11) | 0.515 | 0.436 | 0.642 |
+
+(new: the closest history task shares less than 0.8 of the gold tools; repeated: 0.8 or more; the groups are finding 13's, fixed in the plan)
+
+- **Arm 4 against tool-level search**: not clearly different on the primary measure (-0.020, interval -0.042 to +0.002, p 0.080), and worse in the top 5 (-0.037, p < 0.001).
+- **Arm 4 against arm 1**: clearly worse (-0.050, interval -0.070 to -0.031, p < 0.001; 12 tasks better, 48 worse).
+- **Drafted skills against arm 1**: clearly worse (-0.058, p < 0.001; 8 better, 51 worse). **Drafted links against arm 1**: no clear difference (-0.009, p 0.29).
+- **Arm 1 against tool-level search** (not in the plan's comparisons, reported because it is the cold baseline): clearly ahead (+0.030, interval +0.011 to +0.050, p 0.002; 47 better, 24 worse), and +0.031 for the whole request (p < 0.001). That is graph search's server context with the same embedding model, as on the core corpus (finding 9).
+- **Why the drafted skills hurt**: they spread over every server, so a step's wording matches generic skills on filler and look-alike servers and lifts their tools. With drafted skills, look-alike and filler tools took 0.826 of the top 10 against 0.778 without, and MCP-Atlas tools fell from 0.222 to 0.174. The 26 history skills worked because they were few and covered only tools a team had used: the selection was the information.
+- Skill recall drops to 0 with drafted skills only because their names are not the MCP-Atlas skill names; it is not a measure here.
+
+**So what**: on day one, before any history, links drafted from the registry's own descriptions add nothing, and drafted skills make search worse. The best cold-start method measured is graph search's server context alone (0.179), a small lead over tool-level search (0.149) that does not carry over to anything near the history-based methods (0.455 to 0.515). What lifts MCP-Atlas results is knowing which tools a team actually used, which only history gives. This agrees with finding 19's decision not to adopt the graph.
+
+**Evidence**: `skills-coldstart.json`, `run-cold-1-bare.json` to `run-cold-4-both.json` and their logs (git-ignored). Generator `scripts/graph/coldstart_skills.py`; `atlas_search.py --link-skills` builds links from a skills file instead of history.
