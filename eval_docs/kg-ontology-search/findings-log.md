@@ -420,3 +420,20 @@ None of these reverses a result. The claim the evidence supports: on every test 
 **Evidence** (git-ignored): `.scratchpad/graph/atlas/agent/test2-gate.jsonl` and `test2-gate-judged.jsonl`, with their logs.
 
 **Correction, added after reading the runs (2026-12-19)**: much of the failure in findings 22 and 23 comes from the replayed tool outputs, not only from the model. The agent does call tools (about 15 per task with search), but a call gets real data only if the original MCP-Atlas run used that same tool; any other tool answers "No results for this request." With search the agent sees the whole catalog and often picks a reasonable tool the original run did not use: a general web search (Exa, Brave, an Oxylabs Google scraper, DuckDuckGo) or a shell command. These were the most-called tools with no recorded output (about 670 calls in the gate). In the gate, 17 of 50 runs in each search arm called one of them, and 13 and 11 of those ran into the step limit, retrying a tool that could never answer (971 repeated calls to unrecorded tools in all). With the tools handed over, the agent sees only the task's own tools, so this happens far less. A replayed test therefore undercounts completion for the search arms, and findings 22 and 23 show that this harness cannot compare them, not that a local model could not complete the tasks with live tools. The decision still stands, since it rests on finding 19, not on the agent test.
+
+## 24. Exploration, not a test: instructions and a larger model do not get past the replayed outputs (2026-12-19)
+
+Ten pilot tasks where the agent with tool-level search had looped on a web search or shell with no recorded output; one run each, judged as before. Exploration only, to decide whether another planned test is worth running.
+
+| Try on the 10 tasks | Answered | Passed |
+|---|---|---|
+| `gemma4:12b`, agent test 2's prompt (from the gate) | 0 | 0 |
+| plus "No results means use another tool" in the prompt | 1 | 0 |
+| unrecorded tools reply that they are unavailable, prompt says to switch | 3 | 1 |
+| the same with `qwen3.6:35b` (about 45 s a task on this GPU) | 7 | 2 |
+| a failed tool is refused until a newer search returns it, `gemma4:12b` | 3 | 1 |
+| the same rule, `qwen3.6:35b` | 6 | 2 |
+
+- `gemma4:12b` ignores the instruction and the refusals: it called refused tools 158 times. `qwen3.6:35b` follows them (11 refused calls) but still fails.
+- Reading the larger model's failed runs shows two limits of the replay, not of the agent. **Equivalent tools**: several tools do the same job (five general web searches, two file servers), and only the one the original run used answers; the agent tries the others one by one and runs out of steps before it reaches it. **Other arguments**: a recorded tool called for a different item (another museum object, another table) gets the recorded output for the original item, so the agent asks again and loops.
+- **So what**: completion on replayed MCP-Atlas outputs measures luck in picking the original run's exact tool and arguments, not whether search found usable tools. A completion test of search needs live tools (external services and keys, ruled out) or tool outputs grouped by what the tool does, fixed before any run. The local measure that this replay can give fairly is whether the agent finds and calls the needed tools.
