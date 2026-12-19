@@ -84,6 +84,22 @@ SYSTEM_SEARCH: str = (
     "on the tool results. When you have everything, reply with the final answer as "
     "plain text, without calling a tool."
 )
+# Agent test 2: frozen in the plan before any run; written from the pilot's failure
+# kinds without naming any MCP-Atlas tool, server or task.
+SYSTEM_SEARCH_V2: str = (
+    "You complete the user's request by using tools. The tools can reach the user's "
+    "own files, databases, repositories and accounts as well as public data, so never "
+    "say you lack access before you have searched for a tool. You do not know the tools "
+    "in advance. search_tools finds tools, not answers: describe the kind of action a "
+    "tool should perform, what it does and on what, not the fact you want. Each result "
+    "gives a tool id; to use a tool, call call_tool with that exact id and its "
+    "arguments. Prefer calling a tool you have already found over searching again, and "
+    "never repeat a search you have already made. Requests often need several tools in "
+    "turn: use each result to decide the next step. Base your answer on the tool "
+    "results. When you have everything, reply with the final answer as plain text, "
+    "without calling a tool."
+)
+SEARCH_PROMPTS: dict[str, str] = {"v1": SYSTEM_SEARCH, "v2": SYSTEM_SEARCH_V2}
 SYSTEM_HANDED: str = (
     "You complete the user's request by using the tools you are given. Base your "
     "answer on the tool results. When you have everything, reply with the final "
@@ -376,11 +392,15 @@ def _run_task(
     return record
 
 
-def _load_tasks(pilot: int) -> list[dict]:
+def _load_tasks(
+    pilot: int,
+    skip: int = 0,
+) -> list[dict]:
     tasks = json.loads((ATLAS_DIR / "tasks.json").read_text(encoding="utf-8"))["tasks"]
     test = {task["id"]: task for task in tasks if task["split"] == "test"}
     rows = {row["TASK"]: row for row in pl.read_parquet(ATLAS_PARQUET).iter_rows(named=True)}
     order = _pilot_order(list(test))
+    order = order[skip:]
     chosen = order[:pilot] if pilot else order
     out = []
     for task_id in chosen:
@@ -423,14 +443,15 @@ def _done_keys(output: Path) -> set[tuple[str, str, str, int]]:
 
 
 def _backend(
+    arm: str,
     args: argparse.Namespace,
     tools: dict[str, dict],
 ) -> SearchBackend | None:
-    if args.arm == "handed":
+    if arm == "handed":
         return None
     memory_run = json.loads(args.memory_run.read_text(encoding="utf-8"))
     remembered = {tid: r["remembered"] for tid, r in memory_run["results"].items()}
-    if args.arm == "memory-graph":
+    if arm == "memory-graph":
         all_tasks = json.loads((ATLAS_DIR / "tasks.json").read_text(encoding="utf-8"))["tasks"]
         rank = _graph_rank([t for t in all_tasks if t["split"] == "history"])
     else:
@@ -444,10 +465,18 @@ def _parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    parser.add_argument("--arm", choices=ARMS, required=True)
+    parser.add_argument(
+        "--arm",
+        choices=ARMS,
+        action="append",
+        required=True,
+        help="Repeat to run several arms, interleaved task by task",
+    )
     parser.add_argument("--model", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pilot", type=int, default=0, help="First N tasks by hash (0: all)")
+    parser.add_argument("--skip", type=int, default=0, help="Skip the first N tasks by hash")
+    parser.add_argument("--prompt", choices=sorted(SEARCH_PROMPTS), default="v1")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--memory-run", type=Path, default=ATLAS_DIR / "run-tool-level-memory.json")
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
@@ -461,34 +490,50 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _run_one(
+    arm: str,
+    task: dict,
+    run: int,
+    backends: dict[str, SearchBackend | None],
+    chat: OllamaChat,
+    args: argparse.Namespace,
+    tools: dict[str, dict],
+    atlas_ids: dict[str, str],
+) -> dict:
+    replayer = Replayer(task["trajectory"], atlas_ids)
+    backend = backends[arm]
+    if backend is None:
+        spec, system = _handed_specs(task["enabled"], atlas_ids, tools), SYSTEM_HANDED
+    else:
+        backend.task_id = task["id"]
+        spec, system = SEARCH_TOOLS_SPEC, SEARCH_PROMPTS[args.prompt]
+    record = _run_task(chat, task["prompt"], spec, system, replayer, backend, atlas_ids)
+    base = {"task": task["id"], "arm": arm, "model": args.model, "run": run}
+    return {**base, "prompt_version": args.prompt, **record}
+
+
 def main() -> int:
-    """Run every chosen task for one arm and model, appending results."""
+    """Run every chosen task for each arm, interleaved task by task, appending results."""
     args = _parse_args()
     tools, atlas_ids = _snapshot_tools()
-    tasks = _load_tasks(args.pilot)
-    backend = _backend(args, tools)
+    tasks = _load_tasks(args.pilot, args.skip)
+    backends = {arm: _backend(arm, args, tools) for arm in args.arm}
     chat = OllamaChat(args.model, args.ollama_url)
     done = _done_keys(args.output)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    logger.info(f"{args.arm} with {args.model}: {len(tasks)} tasks x {args.runs} runs")
+    logger.info(f"{args.arm} with {args.model}, prompt {args.prompt}: {len(tasks)} tasks")
     start = time.time()
     for run in range(1, args.runs + 1):
         for index, task in enumerate(tasks, start=1):
-            if (task["id"], args.arm, args.model, run) in done:
-                continue
-            replayer = Replayer(task["trajectory"], atlas_ids)
-            if backend is None:
-                spec, system = _handed_specs(task["enabled"], atlas_ids, tools), SYSTEM_HANDED
-            else:
-                backend.task_id = task["id"]
-                spec, system = SEARCH_TOOLS_SPEC, SYSTEM_SEARCH
-            record = _run_task(chat, task["prompt"], spec, system, replayer, backend, atlas_ids)
-            row = {"task": task["id"], "arm": args.arm, "model": args.model, "run": run, **record}
-            with args.output.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(row) + "\n")
-            logger.info(
-                f"[{index}/{len(tasks)}] run {run}: {record['steps']} steps, {record['seconds']} s"
-            )
+            for arm in args.arm:
+                if (task["id"], arm, args.model, run) in done:
+                    continue
+                row = _run_one(arm, task, run, backends, chat, args, tools, atlas_ids)
+                with args.output.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row) + "\n")
+                logger.info(
+                    f"[{index}/{len(tasks)}] {arm}: {row['steps']} steps, {row['seconds']} s"
+                )
     logger.info(f"Finished in {time.time() - start:.0f} s")
     return 0
 

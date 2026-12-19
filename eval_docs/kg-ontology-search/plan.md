@@ -448,3 +448,23 @@ So nothing runs third-party server code and nothing leaves the machine. The cost
 **Decision**: graph search becomes a pull request (links in MongoDB, run inside the registry, no Neo4j) only if C passes more tasks than B with both tests agreeing, and searches used and time per task are not clearly higher for C. Otherwise finding 19's decision stands.
 
 **Expected**: a small gain for C on new tasks at most, since its search gain was +0.034 and an agent can recover from a weaker search by searching again.
+
+## Agent test 2 on MCP-Atlas: a tool-search prompt, checked on the pilot tasks, scored on the 200 others (fixed 2026-12-19, before any run)
+
+**Why**: in the pilot (finding 22) the agent with search passed 1 of 50 tasks, against 22 with the tools handed over. Its failures: it said it had no access to the user's data without searching; it searched for facts ("James Joyce birth date") instead of tools, repeating one query up to the step limit; and it called only 33 of the 84 needed tools that its searches showed. All of these concern how the agent uses search, which the first prompt did not explain.
+
+**Change**: one new system prompt for the two search arms, written from those failure kinds without naming any MCP-Atlas tool, server or task, and frozen here:
+
+> You complete the user's request by using tools. The tools can reach the user's own files, databases, repositories and accounts as well as public data, so never say you lack access before you have searched for a tool. You do not know the tools in advance. search_tools finds tools, not answers: describe the kind of action a tool should perform, what it does and on what, not the fact you want. Each result gives a tool id; to use a tool, call call_tool with that exact id and its arguments. Prefer calling a tool you have already found over searching again, and never repeat a search you have already made. Requests often need several tools in turn: use each result to decide the next step. Base your answer on the tool results. When you have everything, reply with the final answer as plain text, without calling a tool.
+
+Everything else is as in the first agent test: `gemma4:12b` (chosen in the pilot), temperature 0, at most 30 steps, replayed tool outputs, the same two search arms (shared memory over tool-level search; shared memory over graph search without skills), the same judge (`qwen3:14b`, checked 40 of 40 by hand) and MCP-Atlas's pass rule.
+
+**Tasks**: the prompt was written after reading the 50 pilot tasks' failures, so those tasks are used only for the gate below. The comparison uses the other 200 test tasks, which no prompt was written from.
+
+**Gate** (on the 50 pilot tasks, both search arms with the new prompt, one run each): the held-out test runs only if either arm passes at least 10 of the 50. Otherwise it stops, and the finding reports the gate. The prompt is not changed after the gate in either case.
+
+**Held-out test**: both arms on the 200 other test tasks, one run each (temperature 0 makes repeats identical), arms interleaved task by task. The share of tasks where the arms disagree in the gate gives a power estimate, reported with the result; the test runs whatever it says, since it costs a few hours.
+
+**Measures**: two main measures, each paired by task with a bootstrap interval and a sign-flip test, a difference counting only when both agree: the pass rate, and the prompt tokens the agent read per task (context used; the pilot's lead from finding 22). Secondary: coverage, every needed tool called, searches, seconds, hitting the step limit; by finding 13's groups, new and repeated.
+
+**Decision**: as in the first agent test, graph search becomes a pull request only if it passes more tasks with both tests agreeing, without clearly more searches or time. A context saving alone is reported but does not decide it.
