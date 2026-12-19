@@ -1,35 +1,26 @@
 #!/usr/bin/env python3
-"""Run the MCP-Atlas test live, through the gateway, as one fresh caller.
+"""Run the MCP-Atlas agent test against live keyless tools in MCP-Atlas's sandbox.
 
-Phases (fixed in ``eval_docs/kg-ontology-search/plan.md``, "Live test"):
-
-1. ``history``: for each history task, ``search_registry`` once per step with the
-   request as the use case, then the task's tool calls through the gateway to
-   the fake servers, then a pause longer than the registry's idle gap so the
-   memory's chain rule keeps tasks apart. Resumable.
-2. ``learn``: one learning pass (``POST /api/brain/learn``).
-3. ``test``: for each test task, ``search_registry`` for the whole request and for
-   each step, with the request as the use case. No tool calls. Resumable.
-4. ``runs``: turn the test responses into run files for ``atlas_score.py``.
-
-Needs the real registry loaded, the fake servers serving it, and a caller with
-no past records.
+Plan: "Agent test 3: live keyless tools from MCP-Atlas's own sandbox". The agent,
+search arms and records are those of ``atlas_agent.py``; only tool calls differ.
+Calls to tools the sandbox runs go to its ``/call-tool`` endpoint. Any other tool
+answers that it is unavailable, and is refused until a later search returns it.
 
 Usage:
-    uv run python scripts/graph/atlas_live.py history
-    uv run python scripts/graph/atlas_live.py learn
-    uv run python scripts/graph/atlas_live.py test
-    uv run python scripts/graph/atlas_live.py runs
+    uv run python scripts/graph/atlas_live.py --arm handed --arm memory-tool-level \\
+        --arm memory-graph --model qwen3.6:35b \\
+        --tasks-file .scratchpad/graph/atlas/agent/live-tasks-final.json \\
+        --sandbox-env PATH_TO_ENV_FILE --output .scratchpad/graph/atlas/agent/live.jsonl
 """
 
 import argparse
-import asyncio
 import json
 import logging
 import sys
 import time
 from pathlib import Path
-from typing import Any
+
+import httpx
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _SCRIPTS_DIR.parent
@@ -37,227 +28,189 @@ for _path in (str(_SCRIPTS_DIR), str(_REPO_ROOT)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-import httpx  # noqa: E402
-from brain_eval.auth import (  # noqa: E402
-    TokenSource,
-    load_client_credentials,
-)
-from brain_eval.gateway_client import gateway_url  # noqa: E402
+from graph import atlas_agent as agent  # noqa: E402
 
-from graph.atlas_search import (  # noqa: E402
-    ATLAS_DIR,
-    MAX_QUERY_CHARS,
-    PER_STEP,
-    merge_round_robin,
-)
-from graph.registry_corpus import registry_name  # noqa: E402
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s,p%(process)s,{%(filename)s:%(lineno)d},%(levelname)s,%(message)s",
-)
 logger = logging.getLogger(__name__)
 
-LIVE_DIR: Path = ATLAS_DIR / "live"
-STEP_PAUSE_SECONDS: float = 1.0
-# Longer than the registry's BRAIN_IDLE_SECONDS (30), so each task's chain closes.
-TASK_PAUSE_SECONDS: float = 35.0
-TOKEN_MIN_SECONDS: int = 120
-LEARN_TIMEOUT_SECONDS: float = 600.0
-DEFAULT_CREDENTIALS: Path = (
-    _REPO_ROOT.parent / "brain-eval" / ".oauth-tokens" / "eval-caller-13.json"
+DEFAULT_SANDBOX_URL: str = "http://127.0.0.1:1984"
+SANDBOX_TIMEOUT_SECONDS: float = 180.0
+PROMPT_VERSION: str = "v3-live"
+UNAVAILABLE: str = "This tool is unavailable for this request. Use a different tool."
+REFUSED: str = (
+    "This tool already replied that it is unavailable, and no newer search returned it. "
+    "Search for another kind of tool or use a different tool."
+)
+# Frozen in the plan before any live run.
+SYSTEM_SEARCH_V3: str = agent.SYSTEM_SEARCH_V2 + (
+    " A tool that replies that it is unavailable cannot be used for this request: choose "
+    "a different tool from your search results, or search for another kind of tool."
 )
 
 
-def _headers(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}", "X-Authorization": f"Bearer {token}"}
+def _read_token(env_file: Path) -> str:
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        if line.startswith("SANDBOX_AUTH_TOKEN="):
+            return line.split("=", 1)[1].strip()
+    raise ValueError(f"No SANDBOX_AUTH_TOKEN in {env_file}")
 
 
-def _done(path: Path) -> set[str]:
-    if not path.exists():
-        return set()
-    return {json.loads(line)["id"] for line in path.read_text(encoding="utf-8").splitlines()}
+def _content_text(blocks: list[dict]) -> str:
+    return "\n".join(str(block.get("text", "")) for block in blocks if isinstance(block, dict))
 
 
-def _append(path: Path, record: dict) -> None:
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+class LiveTools:
+    """Answers one task's tool calls from the live sandbox."""
+
+    def __init__(
+        self,
+        client: httpx.Client,
+        sandbox_url: str,
+        running: set[str],
+        live_names: dict[str, str],
+    ) -> None:
+        self._client = client
+        self._url = sandbox_url.rstrip("/")
+        self._running = running
+        self._live_names = live_names
+        self.failed: set[str] = set()
+        self.counts = {"live": 0, "errors": 0, "unavailable": 0, "refused": 0}
+
+    def shown(
+        self,
+        tool_ids: list[str],
+    ) -> None:
+        """A search returned these tools, so they may be tried again."""
+        self.failed -= set(tool_ids)
+
+    def call(
+        self,
+        tool_id: str,
+        arguments: dict,
+    ) -> str:
+        """Call the tool live, or say it is unavailable."""
+        if tool_id in self.failed:
+            self.counts["refused"] += 1
+            return REFUSED
+        name = self._live_names.get(tool_id, "")
+        if name not in self._running:
+            self.failed.add(tool_id)
+            self.counts["unavailable"] += 1
+            return UNAVAILABLE
+        self.counts["live"] += 1
+        body = {"tool_name": name, "tool_args": arguments, "use_cache": True}
+        try:
+            response = self._client.post(f"{self._url}/call-tool", json=body)
+        except httpx.HTTPError as error:
+            self.counts["errors"] += 1
+            return f"Error: {error}"
+        if response.status_code != 200:
+            self.counts["errors"] += 1
+            return f"Error: {response.json().get('detail', response.text)}"
+        return _content_text(response.json())
 
 
-async def _search(
-    agent: Any,
-    registry_url: str,
-    token: str,
-    query: str,
-    use_case: str,
-) -> dict:
-    text = await agent._invoke_via_http(
-        gateway_url(registry_url),
-        _headers(token),
-        "search_registry",
-        {"query": query[:MAX_QUERY_CHARS], "use_case": use_case},
-    )
-    return json.loads(text)
-
-
-async def _call(
-    agent: Any,
-    registry_url: str,
-    token: str,
-    tool_id: str,
-) -> bool:
-    """Call one snapshot tool (``/atlas/server/tool``) through the gateway."""
-    server_id, tool = tool_id.rsplit("/", 1)
-    url = f"{registry_url.rstrip('/')}/{registry_name(server_id)}/mcp"
-    try:
-        await agent._invoke_via_http(url, _headers(token), tool, {})
-        return True
-    except Exception as error:
-        logger.warning(f"Call {tool_id} failed: {error}")
-        return False
-
-
-async def run_history(args: argparse.Namespace, tasks: list[dict], steps: dict) -> None:
-    """Search per step, call the task's tools, pause; one task at a time."""
-    from brain_eval.run_tasks import load_eval_agent
-
-    agent = load_eval_agent()
-    source = TokenSource(load_client_credentials(args.client_credentials))
-    progress = LIVE_DIR / "history.jsonl"
-    done = _done(progress)
-    todo = [task for task in tasks if task["split"] == "history" and task["id"] not in done]
-    logger.info(f"History: {len(done)} done, {len(todo)} to go")
-    for index, task in enumerate(todo, start=1):
-        token = source.token(TOKEN_MIN_SECONDS)
-        use_case = task["prompt"][:MAX_QUERY_CHARS]
-        for step in steps[task["id"]]:
-            await _search(agent, args.registry_url, token, step, use_case)
-            await asyncio.sleep(STEP_PAUSE_SECONDS)
-        made = 0
-        for tool_id in task["calls"]:
-            made += await _call(agent, args.registry_url, token, tool_id)
-            await asyncio.sleep(STEP_PAUSE_SECONDS)
-        _append(progress, {"id": task["id"], "calls": len(task["calls"]), "made": made})
-        if index % 10 == 0:
-            logger.info(f"[{index}/{len(todo)}] history tasks")
-        await asyncio.sleep(TASK_PAUSE_SECONDS)
-
-
-async def run_test(args: argparse.Namespace, tasks: list[dict], steps: dict) -> None:
-    """Search the whole request and each step; keep the raw responses."""
-    from brain_eval.run_tasks import load_eval_agent
-
-    agent = load_eval_agent()
-    source = TokenSource(load_client_credentials(args.client_credentials))
-    progress = LIVE_DIR / "test.jsonl"
-    done = _done(progress)
-    todo = [task for task in tasks if task["split"] == "test" and task["id"] not in done]
-    logger.info(f"Test: {len(done)} done, {len(todo)} to go")
-    for index, task in enumerate(todo, start=1):
-        token = source.token(TOKEN_MIN_SECONDS)
-        use_case = task["prompt"][:MAX_QUERY_CHARS]
-        whole = await _search(agent, args.registry_url, token, use_case, use_case)
-        per_step = [
-            await _search(agent, args.registry_url, token, step, use_case)
-            for step in steps[task["id"]]
-        ]
-        _append(progress, {"id": task["id"], "whole": whole, "steps": per_step})
-        if index % 25 == 0:
-            logger.info(f"[{index}/{len(todo)}] test tasks")
-
-
-def run_learn(args: argparse.Namespace) -> None:
-    """One learning pass, as the caller; the result is kept beside the runs."""
-    source = TokenSource(load_client_credentials(args.client_credentials))
-    url = f"{args.registry_url.rstrip('/')}/api/brain/learn"
-    response = httpx.post(
-        url,
-        headers={"Authorization": f"Bearer {source.token(60)}"},
-        timeout=LEARN_TIMEOUT_SECONDS,
-    )
+def _running_tools(
+    client: httpx.Client,
+    sandbox_url: str,
+) -> set[str]:
+    response = client.post(f"{sandbox_url.rstrip('/')}/list-tools")
     response.raise_for_status()
-    (LIVE_DIR / "learn.json").write_text(json.dumps(response.json(), indent=2) + "\n")
-    logger.info(f"Learned:\n{json.dumps(response.json(), indent=2)}")
+    return {tool["name"] for tool in response.json()}
 
 
-def _views(
-    response: dict,
-    id_map: dict[str, str],
-    skill_tools: dict[str, list[str]],
-) -> dict[str, list[str]]:
-    """What an agent sees from one search: tools; plus memory; plus the top skill's tools."""
-
-    def snapshot_id(route: str, tool: str) -> str:
-        key = f"{route.strip('/')}/{tool}"
-        return id_map.get(key, f"unmapped:{key}")
-
-    tools = [snapshot_id(t["server_path"], t["tool_name"]) for t in response.get("tools", [])]
-    remembered = [
-        snapshot_id(ref["route"], ref["tool"])
-        for entry in response.get("worked_before") or []
-        for ref in entry.get("tools", [])
-    ]
-    skills = [s.get("skill_name") or s.get("path", "") for s in response.get("skills", [])]
-    top_skill = skill_tools.get(skills[0].strip("/").split("/")[-1], []) if skills else []
-    return {
-        "tool-level": tools[:PER_STEP],
-        "memory": list(dict.fromkeys(remembered + tools))[:PER_STEP],
-        "memory-skill": list(dict.fromkeys(remembered + top_skill + tools))[:PER_STEP],
-        "skills": skills,
-    }
+def _live_tasks(tasks_file: Path) -> list[dict]:
+    wanted = set(json.loads(tasks_file.read_text(encoding="utf-8"))["live_tasks"])
+    return [task for task in agent._load_tasks(0) if task["id"] in wanted]
 
 
-def write_runs(args: argparse.Namespace) -> None:
-    """Write one run file per view, in ``atlas_search.py``'s format."""
-    id_map = json.loads((ATLAS_DIR / "registry-ids.json").read_text(encoding="utf-8"))
-    skills = json.loads((ATLAS_DIR / "skills.json").read_text(encoding="utf-8"))
-    skill_tools = {s["name"]: ["/atlas/" + t for t in s["tools"]] for s in skills}
-    records = [
-        json.loads(line)
-        for line in (LIVE_DIR / "test.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
-    for view in ("tool-level", "memory", "memory-skill"):
-        results = {}
-        for record in records:
-            whole = _views(record["whole"], id_map, skill_tools)
-            per_step = [_views(r, id_map, skill_tools) for r in record["steps"]]
-            results[record["id"]] = {
-                "whole": whole[view],
-                "whole_skills": whole["skills"],
-                "steps": merge_round_robin([v[view] for v in per_step]),
-                "step_skills": merge_round_robin([v["skills"] for v in per_step]),
-            }
-        output = {"settings": {"side": f"live {view}", "split": "test"}, "results": results}
-        path = ATLAS_DIR / f"run-live-{view}.json"
-        path.write_text(json.dumps(output, indent=1) + "\n", encoding="utf-8")
-        logger.info(f"Wrote {len(results)} tasks to {path}")
+def _hook_search(
+    backend: agent.SearchBackend | None,
+    tools: LiveTools,
+) -> None:
+    if backend is None:
+        return
+    base = type(backend).search
+
+    def search(query: str) -> list[dict]:
+        found = base(backend, query)
+        tools.shown([entry["tool"] for entry in found])
+        return found
+
+    backend.search = search  # type: ignore[method-assign]
 
 
-def main() -> int:
-    """Run one phase."""
+def _run_one(
+    arm: str,
+    task: dict,
+    backends: dict[str, agent.SearchBackend | None],
+    chat: agent.OllamaChat,
+    live: LiveTools,
+    snapshot: tuple[dict[str, dict], dict[str, str]],
+) -> dict:
+    tools, atlas_ids = snapshot
+    backend = backends[arm]
+    _hook_search(backend, live)
+    if backend is None:
+        spec = agent._handed_specs(task["enabled"], atlas_ids, tools)
+        system = agent.SYSTEM_HANDED
+    else:
+        backend.task_id = task["id"]
+        spec, system = agent.SEARCH_TOOLS_SPEC, SYSTEM_SEARCH_V3
+    record = agent._run_task(chat, task["prompt"], spec, system, live, backend, atlas_ids)
+    base = {"task": task["id"], "arm": arm, "model": chat.model, "run": 1}
+    return {**base, "prompt_version": PROMPT_VERSION, **live.counts, **record}
+
+
+def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run the MCP-Atlas test live through the gateway",
+        description="Run the MCP-Atlas agent test against live keyless tools",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    parser.add_argument("phase", choices=["history", "learn", "test", "runs"])
+    parser.add_argument("--arm", choices=agent.ARMS, action="append", required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--tasks-file", type=Path, required=True)
+    parser.add_argument("--sandbox-env", type=Path, required=True, help="File with the token")
+    parser.add_argument("--sandbox-url", default=DEFAULT_SANDBOX_URL)
+    parser.add_argument(
+        "--memory-run", type=Path, default=agent.ATLAS_DIR / "run-tool-level-memory.json"
+    )
+    parser.add_argument("--ollama-url", default=agent.DEFAULT_OLLAMA_URL)
     parser.add_argument("--registry-url", default="http://localhost")
-    parser.add_argument("--client-credentials", type=Path, default=DEFAULT_CREDENTIALS)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--client-credentials",
+        type=Path,
+        default=_REPO_ROOT.parent / "brain-eval" / ".oauth-tokens" / "admin-bot.json",
+    )
+    parser.add_argument("--id-map", type=Path, default=agent.ATLAS_DIR / "registry-ids.json")
+    return parser.parse_args()
 
-    LIVE_DIR.mkdir(parents=True, exist_ok=True)
+
+def main() -> int:
+    """Run every live task for each arm, interleaved task by task, appending results."""
+    args = _parse_args()
+    snapshot = agent._snapshot_tools()
+    live_names = {tool_id: name for name, tool_id in snapshot[1].items()}
+    tasks = _live_tasks(args.tasks_file)
+    backends = {arm: agent._backend(arm, args, snapshot[0]) for arm in args.arm}
+    chat = agent.OllamaChat(args.model, args.ollama_url)
+    done = agent._done_keys(args.output)
+    headers = {"Authorization": f"Bearer {_read_token(args.sandbox_env)}"}
     start = time.time()
-    tasks = json.loads((ATLAS_DIR / "tasks.json").read_text(encoding="utf-8"))["tasks"]
-    steps = json.loads((ATLAS_DIR / "steps.json").read_text(encoding="utf-8"))
-    if args.phase == "history":
-        asyncio.run(run_history(args, tasks, steps))
-    elif args.phase == "test":
-        asyncio.run(run_test(args, tasks, steps))
-    elif args.phase == "learn":
-        run_learn(args)
-    else:
-        write_runs(args)
-    logger.info(f"Phase {args.phase} took {time.time() - start:.0f} s")
+    with httpx.Client(headers=headers, timeout=SANDBOX_TIMEOUT_SECONDS) as client:
+        running = _running_tools(client, args.sandbox_url)
+        logger.info(f"{len(running)} live tools; {len(tasks)} tasks; arms {args.arm}")
+        for index, task in enumerate(tasks, start=1):
+            for arm in args.arm:
+                if (task["id"], arm, args.model, 1) in done:
+                    continue
+                live = LiveTools(client, args.sandbox_url, running, live_names)
+                row = _run_one(arm, task, backends, chat, live, snapshot)
+                with args.output.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row) + "\n")
+                logger.info(f"[{index}/{len(tasks)}] {arm}: {row['steps']} steps, {live.counts}")
+    logger.info(f"Finished in {time.time() - start:.0f} s")
     return 0
 
 

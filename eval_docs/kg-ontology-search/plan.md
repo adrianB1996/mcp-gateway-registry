@@ -468,3 +468,19 @@ Everything else is as in the first agent test: `gemma4:12b` (chosen in the pilot
 **Measures**: two main measures, each paired by task with a bootstrap interval and a sign-flip test, a difference counting only when both agree: the pass rate, and the prompt tokens the agent read per task (context used; the pilot's lead from finding 22). Secondary: coverage, every needed tool called, searches, seconds, hitting the step limit; by finding 13's groups, new and repeated.
 
 **Decision**: as in the first agent test, graph search becomes a pull request only if it passes more tasks with both tests agreeing, without clearly more searches or time. A context saving alone is reported but does not decide it.
+
+## Agent test 3: live keyless tools from MCP-Atlas's own sandbox (fixed 2026-12-19, before any agent run on live tools)
+
+**Why**: findings 22 to 24 showed that replayed outputs answer only the original run's exact tools and arguments, so completion with search measured luck, not search. This test runs real tools.
+
+**Tools**: MCP-Atlas's sandbox image (`ghcr.io/scaleapi/mcp-atlas:1.2.8`) on this machine, bound to localhost, with no API keys. Its keyless servers run, plus MongoDB with MCP-Atlas's own sample data restored into a separate local MongoDB (a connection string, no key). Two changes were needed to make the image start its Python servers, and they change no tool: each `uvx` server gets `--with mcp<2`, because the image now resolves `mcp` 2.x, which those servers cannot import; nothing else in the server set changes. DuckDuckGo search runs but its site blocks the sandbox as a bot; that is left as it is (no workaround for bot detection), and the Met Museum's search API now answers HTTP 410. Tools of servers that do not run (keyed servers, `weather`, and the look-alike and filler servers in the registry) answer "This tool is unavailable for this request. Use a different tool." A tool that answered so is refused until a later search returns it again (suggested by the user after finding 24). Errors from running tools are passed to the agent as they come. The sandbox's own result cache is on, so equal calls get equal results across arms.
+
+**Tasks**: the test tasks whose every needed tool runs live, whose every recorded call succeeded when replayed live on 2026-12-19, and that do not need DuckDuckGo: 43 tasks, 36 of them outside the 50 pilot tasks (`live-tasks-final.json`). All 43 are used; the 7 pilot tasks were read while writing the prompt, which affects both search arms alike. The 36 are reported separately.
+
+**Agent**: `qwen3.6:35b`, chosen before any live run because in finding 24's exploration it followed the instruction to switch tools while `gemma4:12b` did not. Temperature 0, seed 0, at most 30 steps. The prompt for the search arms is agent test 2's prompt plus one sentence, explored in finding 24: "A tool that replies that it is unavailable cannot be used for this request: choose a different tool from your search results, or search for another kind of tool." The handed arm keeps its prompt.
+
+**Arms**: the task's tools handed over (the ceiling); shared memory over tool-level search (registry, PR 1); shared memory over graph search without skills. Arms interleaved task by task, one run each.
+
+**Scoring**: MCP-Atlas's rule with the same judge (`qwen3:14b`, checked 40 of 40 by hand). Live data may differ from when the claims were written; that affects all arms alike. Main measures, paired by task, bootstrap and sign-flip test, a difference counting only when both agree: pass rate, and prompt tokens read. Secondary: coverage, every needed tool called, searches, seconds, step limit, refused and unavailable calls. With 43 tasks only a large difference can show; the sizing is reported with the result.
+
+**Decision**: as in the first agent test.
