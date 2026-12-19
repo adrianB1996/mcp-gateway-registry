@@ -347,3 +347,31 @@ None of these reverses a result. The claim the evidence supports: on every test 
 **So what**: on day one, before any history, links drafted from the registry's own descriptions add nothing, and drafted skills make search worse. The best cold-start method measured is graph search's server context alone (0.179), a small lead over tool-level search (0.149) that does not carry over to anything near the history-based methods (0.455 to 0.515). What lifts MCP-Atlas results is knowing which tools a team actually used, which only history gives. This agrees with finding 19's decision not to adopt the graph.
 
 **Evidence**: `skills-coldstart.json`, `run-cold-1-bare.json` to `run-cold-4-both.json` and their logs (git-ignored). Generator `scripts/graph/coldstart_skills.py`; `atlas_search.py --link-skills` builds links from a skills file instead of history.
+
+## 21. Memory first with graph search behind it beats memory alone, but most of the gain came from the hand-written skills; spreading from memory's tools adds nothing (2026-12-19, fixed before the runs)
+
+**Setup** (fixed in the plan, "Memory combined with graph search", and its addition for arms 4 to 6, each committed before the runs it covers): the registry's memory replayed offline as in finding 11, with every history search and the registry's live settings, put in front of graph search on the 250 test tasks. "Shared memory" holds every history search under one caller. "Personal memory" splits history and test tasks over 10 made-up users by a fixed hash of the task id, and each test task recalls only its own user's searches; the graph's usage links still come from every user. "Without skills" is finding 12's graph search with server context and usage links only. The 26 skills were written from the history tasks, so they list exactly the tools real jobs used, which makes every arm that uses them a best case.
+
+| Needed tools in the top 10, per-step search | All 250 | New (154) | Repeated (96) |
+|---|---|---|---|
+| Shared memory over tool-level search (finding 11) | 0.515 | 0.436 | 0.642 |
+| 1. Shared memory over graph search | **0.636** | **0.597** | 0.700 |
+| 2. Rank fusion (RRF, k = 60) of shared memory and graph search | 0.617 | 0.590 | 0.661 |
+| 3. Arm 1, graph search also spreading from memory's tools | 0.640 | 0.599 | **0.706** |
+| 4. Shared memory over graph search without skills | 0.549 | 0.486 | 0.651 |
+| 5. Personal memory over tool-level search | 0.251 | 0.252 | 0.249 |
+| 6. Personal memory over graph search without skills | 0.308 | 0.329 | 0.273 |
+
+(groups as in finding 13, fixed in the plan)
+
+- **Arm 1 against shared memory alone**: clearly ahead (+0.121, interval +0.095 to +0.149, p < 0.001; 86 tasks better, 6 worse), on new tasks (+0.161, p < 0.001) and on repeated ones (+0.058, p 0.0002).
+- **Rank fusion against arm 1**: clearly worse (-0.019, interval -0.031 to -0.008, p 0.0008), most on repeated tasks (-0.039, p 0.003): fusion pushes memory's tools down when graph search ranks them low.
+- **Spreading from memory's tools against arm 1**: no clear difference (+0.004, interval -0.000 to +0.009, p 0.15; 5 better, 1 worse). Memory's tools already take the first places, and their neighbours are mostly in graph search's list already.
+- **Without skills** (arm 4 against shared memory alone): still clearly ahead, but by much less (+0.034, interval +0.018 to +0.050, p 0.0001; 38 better, 10 worse), all of it on new tasks (+0.050, p 0.0001); on repeated tasks no clear difference (+0.008, p 0.34). So about three quarters of arm 1's gain came from the hand-written skills.
+- **Personal memory** recalls tools for 57 of the 250 test tasks, against 168 for shared memory, and finds half as many needed tools (0.251 against 0.515, reported only).
+- **A shared graph helps personal memory** (arm 6 against arm 5: +0.057, interval +0.037 to +0.077, p < 0.001; 59 better, 13 worse), more on new tasks (+0.078) than repeated ones (+0.024, p 0.021). The gain is other users' history reaching each user through the usage links.
+- The parts of graph search without skills are not separated here: its server context alone was ahead of tool-level search with no history (finding 20), so some of arm 4's gain may be server context rather than usage links.
+
+**So what**: the registry's memory-first layout is the right way to join the two; rank fusion and spreading from memory's tools add nothing. With realistic skills the graph's gain over shared memory is small (+0.034) and only on new tasks. Its larger gain over personal memory comes from sharing what other users learned, so it is an enterprise memory question with the blockers found in the enterprise memory test (a lock for several copies, deletions reaching the links, access rules). These are search measures, replayed offline with made-up users; whether any of it raises agent completion is untested. Finding 19's decision stands until an agent test through the live gateway shows a gain.
+
+**Evidence**: `run-memory-graph.json`, `run-memory-graph-rrf.json`, `run-graph-memory-seeds.json` and its log, `run-memory-graph-seeded.json`, `run-memory-graph-noskills.json`, `run-personal-memory.json`, `run-personal-memory-graph-noskills.json`, `tasks-new.json`, `tasks-repeated.json` (git-ignored). `atlas_memory.py --users` splits memory by user; `atlas_search.py --memory-seeds` adds memory's tools to the PageRank seeds.
