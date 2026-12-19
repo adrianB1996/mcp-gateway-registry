@@ -151,6 +151,8 @@ class GraphRunner:
         texts = [f"{skill['name']}: {skill['description']}" for skill in skills]
         self._skill_vectors = embed(texts)
         self._skill_texts = texts
+        # Tools the memory recalled for the current task: extra PageRank seeds.
+        self.memory_seeds: list[str] = []
 
     def _skill_scores(self, query: str) -> dict[str, float]:
         query_vector = self._embed([query])[query]
@@ -171,7 +173,11 @@ class GraphRunner:
                         scores[tool] += max(0.0, skill_scores[skill["name"]])
         if self._use_usage:
             top = sorted(scores, key=lambda t: -scores[t])[:SEEDS]
-            ppr = personalized_pagerank(self._links, {t: max(scores[t], 0.0) for t in top})
+            seeds = {t: max(scores[t], 0.0) for t in top}
+            best = max(seeds.values(), default=0.0)
+            for tool in self.memory_seeds:
+                seeds[tool] = max(seeds.get(tool, 0.0), best)
+            ppr = personalized_pagerank(self._links, seeds)
             peak = max(ppr.values(), default=0.0)
             if peak > 0:
                 for tool, mass in ppr.items():
@@ -188,6 +194,7 @@ class RegistryRunner:
     def __init__(self, client: object, id_map: dict[str, str]) -> None:
         self._client = client
         self._id_map = id_map
+        self.memory_seeds: list[str] = []
 
     def rank(self, query: str) -> tuple[list[str], list[str]]:
         """Return the top tools for one query; skills are not loaded in the registry."""
@@ -205,9 +212,11 @@ def _run_tasks(
     runner: GraphRunner | RegistryRunner,
     tasks: list[dict],
     steps: dict[str, list[str]],
+    memory: dict[str, list[str]],
 ) -> dict[str, dict]:
     results = {}
     for index, task in enumerate(tasks, start=1):
+        runner.memory_seeds = memory.get(task["id"], [])
         whole_tools, whole_skills = runner.rank(task["prompt"][:MAX_QUERY_CHARS])
         step_tools, step_skills = [], []
         for step in steps[task["id"]]:
@@ -291,6 +300,11 @@ def _parse_args() -> argparse.Namespace:
         type=Path,
         help="Build the links from this skills file instead of the history tasks (cold start)",
     )
+    parser.add_argument(
+        "--memory-seeds",
+        type=Path,
+        help="Variant: a memory run (atlas_memory.py) whose remembered tools seed the PageRank",
+    )
     parser.add_argument("--registry-url", default="http://localhost")
     parser.add_argument(
         "--client-credentials",
@@ -315,7 +329,11 @@ def main() -> int:
         runner = _graph_runner(args, history, queries)
     else:
         runner = _registry_runner(args)
-    results = _run_tasks(runner, tasks, steps)
+    memory = {}
+    if args.memory_seeds:
+        memory_run = json.loads(args.memory_seeds.read_text(encoding="utf-8"))
+        memory = {tid: r["remembered"] for tid, r in memory_run["results"].items()}
+    results = _run_tasks(runner, tasks, steps, memory)
     settings = {
         "side": args.side,
         "split": args.split,
@@ -324,6 +342,7 @@ def main() -> int:
         "actions": args.actions,
         "skills_file": args.skills.name,
         "links_from": args.link_skills.name if args.link_skills else "history",
+        "memory_seeds": args.memory_seeds.name if args.memory_seeds else None,
     }
     output = {"settings": settings, "results": results}
     args.output.write_text(json.dumps(output, indent=1) + "\n", encoding="utf-8")

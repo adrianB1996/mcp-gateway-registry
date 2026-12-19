@@ -396,3 +396,19 @@ No setting is tuned on the test tasks: k = 60 is the usual default, and every ot
 **Fairness**: graph search's skills were written from the history tasks, and memory learns from the same history, so both sides use the same information.
 
 **Expected**: arm 1 beats memory alone on new tasks, since graph search fills the places after memory's tools better than tool-level search, and ties on repeated tasks, where memory's tools come first either way.
+
+### Added before running arm 3: no hand-written skills, and memory per user (2026-12-19)
+
+Two gaps in arms 1 to 3. The 26 skills were written from the history tasks, so they list exactly the tools real jobs used; a team will not have skills that clean, which makes arm 1 a best case. And memory holds every history search under one caller, so it behaves as one memory shared by everyone, while the registry's memory is personal.
+
+**Users**: MCP-Atlas has none, so every task, history and test, gets one of 10 made-up users by a fixed rule: the SHA-256 of its task id, as a number, modulo 10. A test task searches as its user, and personal memory recalls only that user's history searches. The graph's usage links still come from every user's history, as a shared graph would.
+
+**Arms** (graph search without skills is finding 12's run, `run-graph-no-skills.json`: server context and usage links only):
+
+4. Shared memory over graph search without skills.
+5. Personal memory over tool-level search.
+6. Personal memory over graph search without skills.
+
+**Comparisons, in order**: arm 4 against shared memory alone (does the graph help without hand-written skills?); arm 6 against arm 5 (does a shared graph help personal memory?). Reported beside, not tested: arm 6 against shared memory alone. Measures and groups as above.
+
+**Expected**: personal memory well below shared memory, since each user sees about a tenth of the history; the shared graph's gain larger there than over shared memory.

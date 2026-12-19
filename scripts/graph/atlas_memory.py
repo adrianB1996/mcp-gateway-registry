@@ -20,6 +20,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
@@ -66,6 +67,18 @@ USE_CASE_MIN_SCORE: float = 0.3
 MIN_OBS: int = 1
 MAX_TOOLS: int = 8
 CREATED_AT: datetime = datetime(2026, 12, 1, tzinfo=UTC)
+SHARED_CALLER: str = "atlas-history"
+
+
+def user_of(
+    task_id: str,
+    users: int,
+) -> str:
+    """The made-up user of a task: SHA-256 of its id, as a number, modulo ``users``."""
+    if users <= 0:
+        return SHARED_CALLER
+    number = int(hashlib.sha256(task_id.encode("utf-8")).hexdigest(), 16)
+    return f"user-{number % users}"
 
 
 def _ref(tool_id: str) -> ToolRef:
@@ -81,17 +94,19 @@ def history_records(
     history: list[dict],
     steps: dict[str, list[str]],
     vectors: dict[str, list[float]],
+    users: int = 0,
 ) -> list[SearchRecord]:
     """One succeeded search per history step, using the task's called tools."""
     records = []
     for task in history:
+        caller = user_of(task["id"], users)
         use_case = task["prompt"][:MAX_QUERY_CHARS]
         used = [_ref(tool) for tool in task["calls"]]
         for index, step in enumerate(steps[task["id"]]):
             records.append(
                 SearchRecord(
                     search_id=f"{task['id']}-{index}",
-                    caller="atlas-history",
+                    caller=caller,
                     created_at=CREATED_AT,
                     vector=vectors[step],
                     use_case_vector=vectors[use_case],
@@ -161,6 +176,13 @@ def main() -> int:
     parser.add_argument("--tasks", type=Path, default=ATLAS_DIR / "tasks.json")
     parser.add_argument("--steps", type=Path, default=ATLAS_DIR / "steps.json")
     parser.add_argument(
+        "--users",
+        type=int,
+        default=0,
+        help="Split history and test tasks over N made-up users; each test task recalls "
+        "only its own user's searches (default: 0, one memory shared by all)",
+    )
+    parser.add_argument(
         "--max-records",
         type=int,
         default=0,
@@ -178,17 +200,20 @@ def main() -> int:
     embed = _minilm_embedder(DEFAULT_MINILM_PATH, ATLAS_DIR / "memory-vectors.json")
     vectors = embed(sorted(texts))
     history = [task for task in tasks if task["split"] == "history"]
-    records = history_records(history, steps, vectors)
+    records = history_records(history, steps, vectors, args.users)
     if args.max_records:
         records = records[-args.max_records :]
     logger.info(f"{len(records)} past searches from {len(history)} history tasks")
     results = {}
     for task in tasks:
         if task["split"] == base["settings"]["split"]:
+            caller = user_of(task["id"], args.users)
+            own = [record for record in records if record.caller == caller]
             results[task["id"]] = _task_result(
-                task, steps[task["id"]], base["results"][task["id"]], records, vectors
+                task, steps[task["id"]], base["results"][task["id"]], own, vectors
             )
-    settings = {**base["settings"], "side": "tool-level with memory"}
+    memory = f"personal memory, {args.users} users" if args.users else "shared memory"
+    settings = {**base["settings"], "memory": memory, "base_side": base["settings"]["side"]}
     output = {"settings": settings, "results": results}
     args.output.write_text(json.dumps(output, indent=1) + "\n", encoding="utf-8")
     with_any = sum(bool(r["remembered"]) for r in results.values())
