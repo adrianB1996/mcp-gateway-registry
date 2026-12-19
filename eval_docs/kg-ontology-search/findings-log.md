@@ -437,3 +437,30 @@ Ten pilot tasks where the agent with tool-level search had looped on a web searc
 - `gemma4:12b` ignores the instruction and the refusals: it called refused tools 158 times. `qwen3.6:35b` follows them (11 refused calls) but still fails.
 - Reading the larger model's failed runs shows two limits of the replay, not of the agent. **Equivalent tools**: several tools do the same job (five general web searches, two file servers), and only the one the original run used answers; the agent tries the others one by one and runs out of steps before it reaches it. **Other arguments**: a recorded tool called for a different item (another museum object, another table) gets the recorded output for the original item, so the agent asks again and loops.
 - **So what**: completion on replayed MCP-Atlas outputs measures luck in picking the original run's exact tool and arguments, not whether search found usable tools. A completion test of search needs live tools (external services and keys, ruled out) or tool outputs grouped by what the tool does, fixed before any run. The local measure that this replay can give fairly is whether the agent finds and calls the needed tools.
+
+## 25. Agent test 3 on live tools: graph search and tool-level search finish about as many tasks as each other and as handing the agent its tools (2026-12-19, plan fixed before the run)
+
+**Setup** (plan section "Agent test 3", committed before any run on live tools): MCP-Atlas's own sandbox image (1.2.8) on this machine with no API keys, plus MongoDB with MCP-Atlas's sample data in a local container. Tools now run for real instead of being replayed. Agent `qwen3.6:35b` at temperature 0 with 30 steps, judge `qwen3:14b`, 43 tasks (36 never used to write prompts), three setups run task by task: tools handed over, shared memory over tool-level search, and shared memory over graph search without skills.
+
+Changes needed to run the sandbox, none of which alter a tool's behaviour:
+- Its Python servers now install a newer `mcp` library that they cannot load. A copy of the sandbox's server list caps that library below version 2. 20 of the 21 keyless servers then start; the weather server still fails.
+- DuckDuckGo blocks the sandbox as a bot. It was left blocked (no workaround), and tasks that need it are excluded.
+- The Met Museum's search API now replies "gone" (HTTP 410). Tasks whose recorded calls fail live are excluded.
+- Replaying the 301 recorded calls of the runnable tasks live: local tools (files, git, MongoDB, shell, code) mostly return the same output; web tools drift (Wikipedia 10 of 22 similar, Open Library 6 of 13).
+- One graph-search run filled the model's 16,384-token context, and Ollama refused the request. It is scored as a fail with no answer and left out of the token, time and step measures.
+
+| 43 tasks | Passed | Coverage | Called every needed tool | Prompt tokens read | Searches | Seconds | Hit the 30-step limit |
+|---|---|---|---|---|---|---|---|
+| Tools handed over | 12 | 0.31 | 14 | 85,900 | 0 | 62 | 14 |
+| Shared memory over tool-level search | 7 | 0.21 | 2 | 123,900 | 5.3 | 77 | 23 |
+| Shared memory over graph search | 10 | 0.26 | 3 | 124,100 | 4.9 | 88 | 17 of 42 |
+
+On the 36 held-out tasks the passes are 9, 6 and 7.
+
+- **Graph search against tool-level search**: no measure differs clearly, on all 43 tasks or on the 36 held-out. Passes differ by 3 of 43 (+0.07, interval -0.02 to +0.16, p 0.38), and the setups disagree on pass or fail in only 5 tasks (3 held-out). Prompt tokens are the same (-100, p 0.99).
+- **Search against tools handed over**: passes are not clearly lower for either search setup, but both search setups clearly read more context (+38,000 and +40,000 tokens a task), call every needed tool far less often (2 and 3 tasks against 14), and pick more tools that are not running. They also hit fewer tool errors, since the handed-over set includes tools the agent misuses.
+- **Sizing**: with 5 disagreements in 43 tasks, a 7-point gap would need about 190 tasks to show. Only 43 MCP-Atlas tasks run on keyless live tools, so this test cannot be made big enough.
+
+**So what**: with real tools, a 35B local agent finishes about a quarter of these tasks whichever way it gets its tools. Graph search does not finish more tasks than tool-level search and reads no less context, so the agent test does not change finding 19's decision: tool-level search (PR 1) goes upstream, graph search does not. Searching costs the agent about 40,000 extra tokens a task over being handed the right tools, which is the price of not knowing in advance which tools a task needs.
+
+**Evidence** (git-ignored): `.scratchpad/graph/atlas/agent/live.jsonl` (answers, calls, searches, timings, counts of refused, unavailable and failed calls), `live-judged.jsonl`, `live.log`, `live-resume.log`, `live-judge.log`, `live-tasks-final.json` (the 43 tasks and their rule), `live-vs-recorded.json`. Script: `scripts/graph/atlas_live.py`, which now logs a refused model request and moves on to the next run.

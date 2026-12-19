@@ -206,7 +206,11 @@ def main() -> int:
                 if (task["id"], arm, args.model, 1) in done:
                     continue
                 live = LiveTools(client, args.sandbox_url, running, live_names)
-                row = _run_one(arm, task, backends, chat, live, snapshot)
+                try:
+                    row = _run_one(arm, task, backends, chat, live, snapshot)
+                except httpx.HTTPStatusError as error:
+                    logger.error(f"[{index}/{len(tasks)}] {arm} stopped, not recorded: {error}")
+                    continue
                 with args.output.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(row) + "\n")
                 logger.info(f"[{index}/{len(tasks)}] {arm}: {row['steps']} steps, {live.counts}")

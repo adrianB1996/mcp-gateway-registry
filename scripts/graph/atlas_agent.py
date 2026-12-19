@@ -286,6 +286,8 @@ class OllamaChat:
                 },
             },
         )
+        if response.status_code >= 400:
+            logger.error(f"Ollama refused the request ({response.status_code}): {response.text}")
         response.raise_for_status()
         return response.json()
 
