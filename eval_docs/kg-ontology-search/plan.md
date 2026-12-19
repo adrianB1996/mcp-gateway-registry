@@ -347,3 +347,26 @@ tau2-bench stays in reserve (a model plays the user, and few tools per domain). 
 ### Status (2026-12-18)
 
 Steps 1 to 6 ran. Step 6 stopped the AppWorld branch by its own rule: no local model completed a dev task (finding 18). Steps 7 to 9 were not run, so the graph with feedback was never tested on completion. Step 10 was decided on the evidence of findings 8 to 18 after a fairness review of every test (finding 19): the graph is not adopted. The plain-language write-up is [summary.md](summary.md). Restoring the registry (step 11) waits for the owner's go-ahead.
+
+## Cold-start links test, fixed before generating or scoring (2026-12-19)
+
+**Question**: can links between tools, inferred from the registry export alone with no task history, help search on MCP-Atlas? Every useful link in findings 11 to 14 came from the 250 history tasks: the usage links, and the 26 skills written from those tasks. This test removes the history.
+
+**Input**: `snapshot-real.json` only (525 servers, 5,011 tools: names, descriptions, tags, parameter names). The generator never reads tasks, steps, gold tools, history skills or earlier runs.
+
+**Generation** (`scripts/graph/coldstart_skills.py`): for each server with two or more tools, `gemma4:12b` at temperature 0 writes up to 3 skills: a name, a "Use when..." description, and the server's tools the job uses, in order. A skill keeps only tool names that exist on that server and is dropped if fewer than 2 remain. No skill spans servers: the export says nothing about which servers are used together, and guessing that from names would be fitting to the benchmark's servers. Every server is treated the same, whether it is an MCP-Atlas, look-alike or filler server.
+
+**Links**: built from the generated skills with the same rule as the usage links: tools in one skill linked both ways, and each tool linked forward to the next one in the skill's order.
+
+**Arms** (graph search as in finding 11, `all-MiniLM-L6-v2`, the 250 test tasks, per step and whole request):
+
+1. Graph search with text and server context only: no skills, no links. The cold baseline, never measured before.
+2. Arm 1 plus the generated skills.
+3. Arm 1 plus the generated links.
+4. Arm 1 plus both.
+
+**Measures**: as in the MCP-Atlas test. Primary: needed tools in the top 10, per-step search. Paired with a bootstrap interval and a sign-flip test; a difference counts only when both agree.
+
+**Comparisons, in order**: arm 4 against tool-level search (`run-pr1-on.json`, 2026-12-18); arm 4 against arm 1; arms 2 and 3 against arm 1. Reported beside, not tested: graph search with history (finding 11), memory (findings 11 and 14). Also reported by finding 13's overlap groups, which are now fixed: below 0.8 (new) and 0.8 or more (repeated).
+
+**Expected**: a small gain over arm 1 at best. Per-server skills cannot link tools across servers, and most MCP-Atlas tasks span servers.
