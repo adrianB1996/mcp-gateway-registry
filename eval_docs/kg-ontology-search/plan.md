@@ -412,3 +412,39 @@ Two gaps in arms 1 to 3. The 26 skills were written from the history tasks, so t
 **Comparisons, in order**: arm 4 against shared memory alone (does the graph help without hand-written skills?); arm 6 against arm 5 (does a shared graph help personal memory?). Reported beside, not tested: arm 6 against shared memory alone. Measures and groups as above.
 
 **Expected**: personal memory well below shared memory, since each user sees about a tenth of the history; the shared graph's gain larger there than over shared memory.
+
+## Agent test on MCP-Atlas: memory with graph search against memory with tool-level search (drafted 2026-12-19, fixed before any agent run)
+
+**Question**: does putting graph search behind the memory raise how many MCP-Atlas tasks an agent completes? Finding 21 measured search only: with realistic skills, graph search behind shared memory found more needed tools (+0.034, on new tasks only). Finding 16's agent test could not separate setups, because agents completed 5 to 8% of tasks with every one. This test is sized from a pilot so it can detect a difference, and it stops early if the local model cannot do the tasks.
+
+**Tools without API keys or live services**: each test task's recorded trajectory holds every tool output (1,206 outputs over the 250 test tasks, none empty), and MCP-Atlas's claims are written from those outputs. The agent's tool calls are answered from them:
+
+- a call to an MCP-Atlas tool that the task's trajectory used gets the recorded output whose arguments share the most key-value pairs with the call's (ties: the earliest not yet returned);
+- any other call (another MCP-Atlas tool, a look-alike or a filler tool) gets the fixed reply "No results for this request."
+
+So nothing runs third-party server code and nothing leaves the machine. The cost is realism: wrong arguments to the right tool still get the recorded answer, and a look-alike tool that would really work returns nothing. Both arms get the same rules. The rules reward finding the right tool, which is what search changes.
+
+**Agent**: a local model through Ollama with two tools, `search_tools(query)`, which returns the arm's top 10 tools with their server, description and input schema, and `call_tool(tool, arguments)`. One fixed system prompt for every arm, written before the pilot and never changed for results. At most 30 steps. The task's request is passed to memory as the use case, as in finding 11. Memory and usage links are built once from the 250 history tasks; nothing is learned during the test. Memory is shared (one caller); personal memory is not covered.
+
+**Arms**:
+
+- A, the ceiling, pilot only: no search; the task's own 10 to 25 enabled tools are handed over, as MCP-Atlas runs it.
+- B: shared memory over tool-level search (the registry with tool-level search on, MCP-Atlas loaded with its look-alike and filler servers, as in finding 71's re-test).
+- C: shared memory over graph search without skills (arm 4 of finding 21).
+
+**Scoring**, MCP-Atlas's own rule: each claim is judged fulfilled (1), partly fulfilled (0.5) or not fulfilled (0); a task's coverage is the mean; it passes at coverage 0.75 or more. The judge is a local model other than the agent's, at temperature 0, one call per claim, using MCP-Atlas's judge prompt if its licence allows reuse, otherwise our own with the same three labels. The judge never sees which arm wrote an answer.
+
+**Pilot** (50 test tasks, the first 50 by SHA-256 of the task id; one run per task per arm; its runs are not used in the main comparison):
+
+1. Model: arm A with `gemma4:12b` and with `qwen3:14b`; the main test uses whichever passes more pilot tasks. This choice uses only the ceiling arm, so it cannot favour B or C.
+2. Judge check: 40 pilot answers are judged by hand, blind to arm, and compared with the local judge. If pass or fail agrees on fewer than 34 of 40, the other local model is tried as judge; if neither reaches 34, the main measure becomes "every needed tool called" and coverage is reported only.
+3. Stop rule: if arm A passes fewer than 10 of the 50 pilot tasks with the chosen model, the main test is not run; the finding reports the pilot and says the local models are too weak to show a difference.
+4. Size: from B and C's pilot runs, the share of tasks where they disagree and the time per run give the number of runs per task (1 to 3) needed to detect a 5-point pass-rate difference with 80% power over the 250 tasks. If 3 runs per task cannot reach it, the estimate, the expected GPU time and the choice to run anyway go to the user before the main test.
+
+**Main test**: arms B and C on all 250 test tasks, the number of runs per task from the pilot, arms interleaved task by task.
+
+**Measures**: primary, the pass rate, averaged over a task's runs and paired by task. Secondary: coverage; every needed tool called; searches used; tool calls; wall time; the prompt tokens the agent read (context used). Paired bootstrap interval and sign-flip test; a difference counts only when both agree. Also reported by finding 13's groups, new and repeated.
+
+**Decision**: graph search becomes a pull request (links in MongoDB, run inside the registry, no Neo4j) only if C passes more tasks than B with both tests agreeing, and searches used and time per task are not clearly higher for C. Otherwise finding 19's decision stands.
+
+**Expected**: a small gain for C on new tasks at most, since its search gain was +0.034 and an agent can recover from a weaker search by searching again.
