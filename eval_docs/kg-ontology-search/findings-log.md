@@ -463,4 +463,6 @@ On the 36 held-out tasks the passes are 9, 6 and 7.
 
 **So what**: with real tools, a 35B local agent finishes about a quarter of these tasks whichever way it gets its tools. Graph search does not finish more tasks than tool-level search and reads no less context, so the agent test does not change finding 19's decision: tool-level search (PR 1) goes upstream, graph search does not. Searching costs the agent about 40,000 extra tokens a task over being handed the right tools, which is the price of not knowing in advance which tools a task needs.
 
+**Scope**: the agent results here describe a 35B local agent. The search results behind finding 19 need no agent and hold for any agent; whether a Claude-class agent completes more tasks with one search than the other is agent test 4.
+
 **Evidence** (git-ignored): `.scratchpad/graph/atlas/agent/live.jsonl` (answers, calls, searches, timings, counts of refused, unavailable and failed calls), `live-judged.jsonl`, `live.log`, `live-resume.log`, `live-judge.log`, `live-tasks-final.json` (the 43 tasks and their rule), `live-vs-recorded.json`. Script: `scripts/graph/atlas_live.py`, which now logs a refused model request and moves on to the next run.
