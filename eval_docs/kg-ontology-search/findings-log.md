@@ -398,3 +398,23 @@ None of these reverses a result. The claim the evidence supports: on every test 
 **So what**: on MCP-Atlas a local 12B agent loses almost all of its completion once it must find its own tools (from 44% to 2%), which matters more than which search sits behind the memory. Completion cannot decide between graph search and tool-level search with this model. Finding 19's decision stands. The pilot's lead is that graph search's answers led the agent to stop searching sooner and read a third less context, without a gain in what it completed.
 
 **Evidence** (git-ignored): `.scratchpad/graph/atlas/agent/pilot.jsonl` (answers, calls, searches, timings), `pilot-judged.jsonl` (claim labels), `handcheck.txt`, `handcheck-key.json` and `handcheck-result.json` (the blind hand check), `run-pr1-agentdb.json` (the test database's search check). Scripts: `scripts/graph/atlas_agent.py` (agent, replayed tools, search arms) and `scripts/graph/atlas_judge.py` (claims judge).
+
+## 23. Agent test 2: a tool-search prompt fixes the agent's refusals but not its looping, and the gate fails (2026-12-19, plan fixed before the run)
+
+**Setup** (plan section "Agent test 2 on MCP-Atlas", committed before the run): the same agent, model, judge, replayed tools and two search arms as finding 22, with one new system prompt that explains what tool search is for, that tools can reach the user's own data, and that searches should not be repeated. It was written from the pilot's failure kinds without naming any MCP-Atlas tool, server or task. The plan's gate: either arm must pass at least 10 of the 50 pilot tasks before the 200 held-out tasks are run.
+
+| 50 pilot tasks, `gemma4:12b` | Passed | Coverage | Empty answer (step limit) | Said "no access" | Called no tool | Searches | Repeated searches | Seconds | Prompt tokens read |
+|---|---|---|---|---|---|---|---|---|---|
+| Tool-level search, first prompt | 1 | 0.11 | 23 | 13 | 20 | 6.7 | 248 | 24.5 | 115,000 |
+| Tool-level search, new prompt | 3 | 0.13 | 29 | 1 | 3 | 5.6 | 179 | 26.4 | 116,000 |
+| Graph search, first prompt | 0 | 0.11 | 13 | 13 | 19 | 4.3 | 122 | 15.7 | 75,000 |
+| Graph search, new prompt | 2 | 0.16 | 22 | 2 | 4 | 4.1 | 113 | 16.9 | 98,000 |
+
+- **Gate failed**: 3 and 2 passes of 50, against the 10 needed. Per the plan, the held-out test was not run and the prompt was not changed again.
+- **What the prompt fixed**: the agent stopped refusing ("no access" in 1 and 2 runs, from 13) and almost always searched and called tools (3 and 4 runs with no call, from 20 and 19).
+- **What it did not fix**: the agent still repeats the same searches (179 and 113 repeats, though told never to) and now runs into the 30-step limit more often (29 and 22 empty answers). Getting the agent to search turned refusals into loops, not into completed tasks.
+- **Between the arms**: they disagree on pass or fail in 3 of 50 tasks, too few to compare. Graph search again used fewer searches, less time and less context; with the new prompt the context gap shrank (98,000 against 116,000 tokens).
+
+**So what**: on MCP-Atlas a local 12B model cannot complete multi-step tasks when it must find its own tools, with either prompt, so an agent test with this model cannot decide between graph search and tool-level search. A fair agent comparison needs a model that completes a real share of these tasks with search, which means a larger or hosted model. Finding 19's decision stands: tool-level search (PR 1) goes upstream, graph search does not.
+
+**Evidence** (git-ignored): `.scratchpad/graph/atlas/agent/test2-gate.jsonl` and `test2-gate-judged.jsonl`, with their logs.
