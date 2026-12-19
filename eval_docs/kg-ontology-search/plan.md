@@ -370,3 +370,29 @@ Steps 1 to 6 ran. Step 6 stopped the AppWorld branch by its own rule: no local m
 **Comparisons, in order**: arm 4 against tool-level search (`run-pr1-on.json`, 2026-12-18); arm 4 against arm 1; arms 2 and 3 against arm 1. Reported beside, not tested: graph search with history (finding 11), memory (findings 11 and 14). Also reported by finding 13's overlap groups, which are now fixed: below 0.8 (new) and 0.8 or more (repeated).
 
 **Expected**: a small gain over arm 1 at best. Per-server skills cannot link tools across servers, and most MCP-Atlas tasks span servers.
+
+## Memory combined with graph search, fixed before running or scoring (2026-12-19)
+
+**Question**: does graph search add anything on top of the registry's memory? Memory wins on repeated tasks (0.642 against 0.392) and graph search on new ones (0.495 against 0.436), but no run has combined them. Finding 14's "memory plus top skill" used skills only, not graph spreading.
+
+**Methods**, taken from common practice for joining an exact-recall memory with graph retrieval:
+
+- memory first, then a second search behind it: the registry's own `worked_before` layout, which acts as a gate, since memory lists tools only when a past search scores above its threshold;
+- reciprocal rank fusion (RRF) of the two ranked lists, the usual parameter-free way to merge rankings whose scores are not comparable;
+- spreading from memory's hits: memory's tools become extra seeds of the graph's personalized PageRank, as in graph memories that run PageRank from their first hits.
+
+**Arms** (MCP-Atlas, the 250 test tasks, `all-MiniLM-L6-v2`, memory replayed offline as in finding 11 with every history record and the registry's live settings; graph search as in finding 11 with its 26 history skills and usage links):
+
+1. Memory over graph search: `worked_before` tools first, then graph search's results, no repeats, cut to 10 (`atlas_memory.py --tool-level run-graph.json`).
+2. RRF of memory's list and graph search's list, k = 60, cut to 10.
+3. Arm 1, but graph search also restarts its PageRank at memory's tools: each remembered tool is a seed with the weight of that query's best text seed.
+
+No setting is tuned on the test tasks: k = 60 is the usual default, and every other value is finding 11's.
+
+**Measures**: as in the MCP-Atlas test. Primary: needed tools in the top 10, per-step search. Paired with a bootstrap interval and a sign-flip test; a difference counts only when both agree. Reported for all tasks and for finding 13's overlap groups: below 0.8 (new, 154 tasks) and 0.8 or more (repeated, 96).
+
+**Comparisons, in order**: arm 1 against memory alone (`run-tool-level-memory.json`); arm 2 against arm 1; arm 3 against arm 1.
+
+**Fairness**: graph search's skills were written from the history tasks, and memory learns from the same history, so both sides use the same information.
+
+**Expected**: arm 1 beats memory alone on new tasks, since graph search fills the places after memory's tools better than tool-level search, and ties on repeated tasks, where memory's tools come first either way.
