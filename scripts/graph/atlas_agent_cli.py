@@ -17,6 +17,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 SERVICE_URL: str = "http://127.0.0.1:8765"
 TIMEOUT_SECONDS: float = 300.0
@@ -38,6 +39,18 @@ def _request(
             return json.loads(response.read().decode("utf-8"))["text"]
     except urllib.error.HTTPError as error:
         return f"Error: {error.read().decode('utf-8', 'replace')}"
+
+
+def _undo_path_conversion(tool: str) -> str:
+    """Git Bash on Windows turns "/a/b" into "C:/Program Files/Git/a/b"; undo that."""
+    if len(tool) < 3 or tool[1:3] != ":/":
+        return tool
+    parts = tool.split("/")
+    for index in range(1, len(parts)):
+        root = Path("/".join(parts[:index]))
+        if (root / "usr" / "bin").is_dir():
+            return "/" + "/".join(parts[index:])
+    return tool
 
 
 def _parse_args() -> argparse.Namespace:
@@ -69,7 +82,8 @@ def main() -> int:
         except json.JSONDecodeError as error:
             print(f"Error: the arguments are not a JSON object: {error}")
             return 1
-        print(_request(f"{base}/call", {"tool": args.tool, "arguments": arguments}))
+        tool = _undo_path_conversion(args.tool)
+        print(_request(f"{base}/call", {"tool": tool, "arguments": arguments}))
     else:
         print(_request(f"{base}/answer", {"answer": sys.stdin.read()}))
     return 0
