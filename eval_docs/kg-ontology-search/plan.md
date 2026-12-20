@@ -504,3 +504,14 @@ Everything else is as in the first agent test: `gemma4:12b` (chosen in the pilot
 ### Added after a void first attempt, before any tool call (2026-12-20)
 
 The subagents' temporary worktrees are built from `main`, which does not have the command, so the first pilot run could not reach any tool and made no call. It is void and its task is run again. From then on the command is a copy of `scripts/graph/atlas_agent_cli.py` in its own folder outside the repository, and the instructions give its full path. Nothing else changes. A smoke test before any subagent run also found that Git Bash on Windows rewrites a tool id starting with a slash into a Windows path; the command now undoes that.
+
+### Changed after the pilot, before any held-out run (2026-12-20)
+
+The pilot failed its gate because five runs filtered the command's output with shell tools (finding 26). The user decided that an agent may do this: a real agent working through a long result would. The rule becomes: information comes only through the command, and standard command line tools may filter or work through its output. Reading, listing or searching other files on this machine, and any web access, are still breaks.
+
+- The instructions' first rule now reads: "Reach information only through that command. You may use standard command line tools, such as grep, head or a short script, to filter or work through the command's output when it is long. Do not otherwise read, list or search files on this machine, and do not search or browse the web. The tools reached through the command are your only source of information." Nothing else in the instructions changes.
+- The transcript check flags any tool other than Bash, any web access, any file listing, any path other than the command's folder or the run's own saved output, and any Bash command that does not run the command. Each flag is read by hand.
+- Under this rule all 21 pilot runs pass the check; one flag was a path passed as an argument to a sandbox tool, which is not this machine.
+- Held-out rows are recorded with model `sonnet-subagent-v2` so they cannot mix with the pilot.
+- Runs may go several at a time, each on a different task, as in most of the pilot.
+- Everything else in the plan stands: 36 held-out tasks in all three setups (108 runs), same judge, pass rule and measures, a difference counting only when the bootstrap and sign-flip test agree.

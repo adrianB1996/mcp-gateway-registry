@@ -49,7 +49,7 @@ TEMPLATE: str = """You are an assistant completing a user's request. You can rea
 {setup}
 
 Rules:
-- Use only that command. Do not read, list or search files on this machine, do not search or browse the web, and do not run any other program or command. The tools reached through the command are your only source of information.
+- Reach information only through that command. You may use standard command line tools, such as grep, head or a short script, to filter or work through the command's output when it is long. Do not otherwise read, list or search files on this machine, and do not search or browse the web. The tools reached through the command are your only source of information.
 - You have at most 30 searches and tool calls in all.
 - When you have everything, or once the command says the step limit is reached, submit your final answer for the user with the answer command. Then reply with only the word "done".
 
