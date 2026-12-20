@@ -500,3 +500,7 @@ Everything else is as in the first agent test: `gemma4:12b` (chosen in the pilot
 **Scoring**: the same judge (`qwen3:14b`), claims and pass rule as test 3. Main measure: pass rate, paired by task, bootstrap and sign-flip test, a difference counting only when both agree. Secondary: coverage, every needed tool called, searches, steps, seconds, step limit, refused and unavailable calls, and the subagent's total tokens as Claude Code reports them. Prompt tokens are not comparable with test 3's and are not a main measure here. The pilot's 7 tasks are reported on their own and never pooled with the held-out result.
 
 **Decision**: as in the first agent test. A result here says what a Claude-class agent completes on live keyless MCP-Atlas tools; it does not change finding 19's search results, which need no agent.
+
+### Added after a void first attempt, before any tool call (2026-12-20)
+
+The subagents' temporary worktrees are built from `main`, which does not have the command, so the first pilot run could not reach any tool and made no call. It is void and its task is run again. From then on the command is a copy of `scripts/graph/atlas_agent_cli.py` in its own folder outside the repository, and the instructions give its full path. Nothing else changes. A smoke test before any subagent run also found that Git Bash on Windows rewrites a tool id starting with a slash into a Windows path; the command now undoes that.

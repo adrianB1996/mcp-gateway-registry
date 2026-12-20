@@ -23,7 +23,7 @@ for _path in (str(_SCRIPTS_DIR), str(_REPO_ROOT)):
 from graph import atlas_agent as agent  # noqa: E402
 from graph import atlas_live as live_mod  # noqa: E402
 
-CLI: str = "python scripts/graph/atlas_agent_cli.py --run {run}"
+CLI: str = "python {cli} --run {run}"
 SEARCH_COMMANDS: str = (
     f'    {CLI} search "what the tool should do"\n'
     f'    {CLI} call TOOL_ID \'{{{{"argument": "value"}}}}\'\n'
@@ -41,7 +41,7 @@ HANDED_MAPPING: str = (
     "giving its name and its arguments as a JSON object. Replying with the final answer "
     "means submitting it with the answer command."
 )
-TEMPLATE: str = """You are an assistant completing a user's request. You can reach tools only through one command, run with Bash from the repository root:
+TEMPLATE: str = """You are an assistant completing a user's request. You can reach tools only through one command, run with Bash:
 
 {commands}
 {mapping}
@@ -62,13 +62,14 @@ def build_prompt(
     task_prompt: str,
     arm: str,
     run_id: str,
+    cli_path: str,
 ) -> str:
     """Return one run's instructions."""
     if arm == "handed":
         commands, mapping, setup = HANDED_COMMANDS, HANDED_MAPPING, agent.SYSTEM_HANDED
     else:
         commands, mapping, setup = SEARCH_COMMANDS, SEARCH_MAPPING, live_mod.SYSTEM_SEARCH_V3
-    commands = (commands + ANSWER_COMMAND).format(run=run_id)
+    commands = (commands + ANSWER_COMMAND).format(cli=cli_path, run=run_id)
     return TEMPLATE.format(commands=commands, mapping=mapping, setup=setup, task=task_prompt)
 
 
@@ -78,10 +79,11 @@ def main() -> int:
     parser.add_argument("--task", required=True)
     parser.add_argument("--arm", choices=agent.ARMS, required=True)
     parser.add_argument("--run", required=True)
+    parser.add_argument("--cli", required=True, help="Path to the command, as the agent runs it")
     args = parser.parse_args()
     task = next(task for task in agent._load_tasks(0) if task["id"] == args.task)
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
-    print(build_prompt(task["prompt"], args.arm, args.run))
+    print(build_prompt(task["prompt"], args.arm, args.run, args.cli))
     return 0
 
 
