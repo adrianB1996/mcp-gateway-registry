@@ -1,6 +1,6 @@
 # Knowledge-graph tool search: what we tested and what we found
 
-*Plain-language summary, 2026-12-18. The details, numbers and statistics are in [findings-log.md](findings-log.md); the plan each test was fixed in is [plan.md](plan.md).*
+*Plain-language summary, 2026-12-18, updated 2026-12-22 with the Claude agent test. The details, numbers and statistics are in [findings-log.md](findings-log.md); the plan each test was fixed in is [plan.md](plan.md).*
 
 ## The question
 
@@ -8,7 +8,7 @@ When an AI agent needs a tool, it asks the registry to search. Would a knowledge
 
 ## The short answer
 
-**No, not compared with what the registry already has.** The graph found the right *server* better than plain search, and it beat plain search on real multi-step tasks. But almost all of that gain came from skills linked to their tools, which the registry already has, and the registry's memory plus its top skill did better than the graph. The rich parts of the graph made results worse. We could not show that agents finish more tasks with it.
+**No, not compared with what the registry already has.** The graph found the right *server* better than plain search, and it beat plain search on real multi-step tasks. But almost all of that gain came from skills linked to their tools, which the registry already has, and the registry's memory plus its top skill did better than the graph. The rich parts of the graph made results worse. Agents did not finish clearly more tasks with it: in the last test, Claude agents on 36 live MCP-Atlas tasks passed 23 with shared memory over graph search, 22 with shared memory over tool-level search and 25 with the needed tools handed over (findings 26 and 27). Graph search needed fewer searches, 2.3 against 3.0 a task.
 
 **Recommendation:** do not adopt the graph. Take two small ideas from it into the registry instead (see "What to take from this"), and fix the problems the tests found in the registry itself.
 
@@ -64,7 +64,7 @@ Before the recommendation we went back over every test for fairness. What we fou
 8. **Everything ran locally**: local models (8 to 14B parameters) on one 12 GB GPU. A stronger model might finish more tasks and change the completion picture. The graph was built by `gemma4:12b`; a larger local model built a worse one, and API models were not tried.
 9. **AppWorld problems were found and fixed before any result was used**: answers too large for the model, a scoring step our bridge skipped (every task scored as failed), and a crash on parallel calls. Runs before each fix were discarded. With all fixes in, a check that replays AppWorld's own reference calls through our setup passes 4 of 4 tasks, so the setup is right and the models are the limit.
 
-So the claim we can make is: **on every test that could separate them, the graph did not beat what the registry already has, and the agent tests showed no gain**. We cannot claim the graph is proven useless for completion; no test we could run had the power to show a small gain.
+So the claim we can make is: **on every test that could separate them, the graph did not beat what the registry already has, and the agent tests showed no gain**. We cannot claim the graph is proven useless for completion; no test we could run had the power to show a small gain. The Claude agent test (finding 27) could only have shown a large one, and it showed none.
 
 ## What to take from this
 
