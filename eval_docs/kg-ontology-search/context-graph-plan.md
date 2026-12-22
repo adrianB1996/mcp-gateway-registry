@@ -69,7 +69,7 @@ These 369 tasks, less the six faulty ones listed in finding 29, leave 363. Of th
 ## Stages
 
 1. **Check the benchmark.** Done, finding 29.
-2. **First pilot, 30 runs**: 10 test tasks with tool search, with tool search and skills, and in the reference run. Go on only if the reference passes at least 3 of 10 and no run gets round the registry.
+2. **First pilot, 30 runs**: 10 test tasks with tool search, with tool search and skills, and in the reference run. Go on only if the reference passes at least 3 of 10 and no run gets round the registry. **Done 2026-12-22: the reference passed 1 of 10, so the test is stopped until the user decides on the model (finding 30).**
 3. **Past work, then a second pilot**: the agent runs the past tasks once with setup 2 (132 runs), then setups 3 and 4 run the same 10 pilot tasks (20 runs). Pilot tasks are left out of the main result. The number of past tasks may be cut to save usage, but only before setups 3 and 4 are run.
 4. **Main test**: 100 test tasks in four setups, 400 runs. If two setups disagree on a fifth of tasks, this can detect a gap of about 13 points, before the correction for three tests. A smaller real gain would be missed, and the result would say so.
 5. **Later, separately**: look-alike copies of systems, once this result is known.

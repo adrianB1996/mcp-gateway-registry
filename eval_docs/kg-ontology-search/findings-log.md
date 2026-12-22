@@ -561,3 +561,29 @@ The HR, IT support, customer service and Teams servers ran in Docker on a networ
 **Not checked**: tool calls through the registry, whether the correct answer exists for every task, and whether any agent passes a useful share of them.
 
 **Evidence**: `scripts/graph/gym_check.py`; downloaded data in `.scratchpad/graph/data/enterpriseops-gym` (git-ignored).
+
+## 30. First pilot: Haiku fails too many tasks even with the policy and tools handed over, so the test stops at its gate (2026-12-22, gate fixed before the run)
+
+Ten test tasks, 30 runs, all by Claude Haiku 5.5 subagents: tool search, tool search with skills, and a reference run that is given the full policy and the needed tools. The gate was at least 3 of 10 passes in the reference. **It passed 1, so the test stopped.** Setups 3 and 4 (past work) were not run.
+
+| Mean per run | Reference | Tool search | Tool search and skills |
+|---|---|---|---|
+| Tasks passed, of 10 | 1 | 2 | 1 |
+| Share of checks passed | 0.44 | 0.48 | 0.58 |
+| Share of needed tools called | 0.74 | 0.55 | 0.67 |
+| Calls to another department's system | 0 | 4.1 | 0.2 |
+| Failed calls | 0.3 | 4.4 | 1.1 |
+| Searches | 0 | 7.6 | 7.5 |
+| Skills read | 0 | 0.1 | 3.0 |
+| Seconds | 22 | 97 | 57 |
+
+Ten tasks cannot rank the setups, and nothing here is a result about search or skills.
+
+- **Why the reference failed**, from reading its nine failed runs: three stopped after a first lookup did not match exactly (for example, a search for "TechCorp Solutions" when the team is called "TechCorp Solutions Team") and changed nothing. The other six did the work but missed a detail. Examples: a new user created as a manager when the request says admin, a notification sent as an update when the request says report, open incidents not closed when their service was retired, and an agent not added to the group although the policy says assignees must be members.
+- **Some checks are strict.** One wants an HR category that neither the request nor the quoted policy lines spell out, and another wants the caller recorded in a particular field. A stronger model could still fail these.
+- **No run got round the registry.** Every shell command in the 30 transcripts was checked: all but one went through the test's own command, and that one only counted characters. In two runs with skills the agent called five tools that search had not shown it, by guessing names like the ones it had seen. Three of the five did not exist.
+- **Fault in our setup: the wrong-system message misleads.** A call to another department's system answers "this server is not responding". In three of the ten tool search runs the agent took this for an outage, retried 8 to 18 times and reported it as the reason for failing. One of them also waited minutes between tries, which raises that setup's mean time. This counts against tool search most, because it picks the wrong department most. The reference never called a wrong system, so the gate result stands. The message should say that the agent has no access to that system before any further run.
+
+**Not checked**: whether the right skill was read, and whether runs made changes nobody asked for.
+
+**Evidence**: `scripts/graph/gym_score.py`; runs in `.scratchpad/graph/gym/pilot.jsonl` (git-ignored).
