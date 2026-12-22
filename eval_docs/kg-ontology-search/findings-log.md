@@ -544,3 +544,20 @@ The tool-level search scores used in findings 11 to 21 (0.146 to 0.149 step by s
 **So what**: server context is a real search gain, larger than first reported, and needs no history. It has not been shown to help an agent finish more tasks. Most of the gain still comes from knowing which tools were used for which job.
 
 **Evidence** (git-ignored): `run-pr1f-minilm-on.json` against `run-cold-1-bare.json`, `run-graph-no-skills.json`, `run-graph.json` and `run-tool-level-memory.json`, scored with `scripts/graph/atlas_score.py`.
+
+## 29. EnterpriseOps-Gym runs locally without keys, and its checks tell a finished task from a half-finished one (2026-12-22, setup check, no agent runs)
+
+The HR, IT support, customer service and Teams servers ran in Docker on a network with no internet access, no shared folders and no published ports. Code at commit 271f2c35, images pinned by digest.
+
+- **No keys needed.** All four servers start and answer without any. The sealed network was confirmed from the HR container: it could reach neither the internet nor the host.
+- **Tools**: 341 in all (HR 89, IT support 93, customer service 89, Teams 70).
+- **Each run gets its own database**, made from one of 43 starting files in 1.5 seconds on average (5.7 at most). Changes in one copy did not show in another, and deleting a copy worked, so runs can go side by side.
+- **The checks work.** One IT support task solved by hand passed. The same task with one of its two steps done failed, and so did an untouched copy.
+- **All 369 tasks are judged by database checks only**, with no AI judge.
+- **Six tasks are left out as faulty**: one passes with nothing done (`...325_b393a327_a40b1f4e`), two have malformed headers (`...044_d4a463c3_fce76046`, `...827_d4a463c3_47b48a98`), one has a check that names a column that does not exist (`...458_e6427839_47076c15`), and two need a tool the server does not have (`...905_8e9e30d7_6aab00b8`, `...076_8e9e30d7_e5dcfa22`). That leaves 363.
+- **Limits of the checks**: 128 of 369 tasks look for particular words in a message, so a good answer worded differently can fail. 320 of 2,119 checks are repeats. Only 54 tasks check that something did not happen. One more IT support task has a check that looks the wrong way round (`...528_c5ca08eb_db61cf35`); it was not looked into and stays in. These affect every setup alike.
+- **Some steps are only in the policy.** One HR request asks to move a case to work in progress; its check expects a follow-up task the request never mentions. This is the kind of step a skill should supply.
+
+**Not checked**: tool calls through the registry, whether the correct answer exists for every task, and whether any agent passes a useful share of them.
+
+**Evidence**: `scripts/graph/gym_check.py`; downloaded data in `.scratchpad/graph/data/enterpriseops-gym` (git-ignored).

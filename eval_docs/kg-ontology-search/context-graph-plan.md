@@ -1,6 +1,6 @@
 # Test plan: does connecting skills, tools and past work in a graph help an agent finish business tasks?
 
-*Written 2026-12-22, before any download or run. Nothing here has been scored.*
+*Written 2026-12-22, before any download or run. Changed the same day after the setup check (finding 29) and before any agent run: six faulty tasks left out, a smaller first pilot, and our own count of unrequested changes. Nothing here has been scored.*
 
 ## The question
 
@@ -17,7 +17,7 @@ A reference run gives the agent the full policy and the needed tools in its prom
 
 ## The benchmark: EnterpriseOps-Gym
 
-[Paper](https://arxiv.org/abs/2603.13594), [code](https://github.com/ServiceNow/EnterpriseOps-Gym), [data](https://huggingface.co/datasets/ServiceNow-AI/EnterpriseOps-Gym), Apache 2.0. 649 public tasks on MCP servers that run in Docker. A task passes only if every SQL check on the final database passes, and those checks cover unwanted changes too.
+[Paper](https://arxiv.org/abs/2603.13594), [code](https://github.com/ServiceNow/EnterpriseOps-Gym), [data](https://huggingface.co/datasets/ServiceNow-AI/EnterpriseOps-Gym), Apache 2.0. 649 public tasks on MCP servers that run in Docker. A task passes only if every SQL check on the final database passes. No AI judge is involved in the tasks used here. Only 54 of the 369 tasks also check that something did not happen, so unrequested changes are counted separately from the agent's own calls.
 
 Measured from the public data viewer:
 
@@ -28,7 +28,7 @@ Measured from the public data viewer:
 | Customer service | 103 | 23 | 10,451 | 24 |
 | Teams | 61 | 5 | 14,499 | 8 |
 
-These 369 tasks are the test pool. The other four domains have short prompts, with too little procedure to turn into skills.
+These 369 tasks, less the six faulty ones listed in finding 29, are the test pool: 363 tasks. The other four domains have short prompts, with too little procedure to turn into skills.
 
 ### Others considered
 
@@ -58,16 +58,17 @@ These 369 tasks are the test pool. The other four domains have short prompts, wi
 ## What decides it
 
 - **Main measure**: tasks passed.
-- **Also reported**: share of checks passed, needed tools called, right skill read, searches, steps, tokens and time.
+- **Also reported**: share of different checks passed (320 of the 2,119 checks are repeats), unrequested changes, needed tools called, right skill read, searches, steps, tokens and time.
 - **Comparisons**: 2 against 1, 3 against 2, 4 against 3, paired by task. A gain is clear only when the bootstrap interval and the sign-flip test agree after Holm correction for three tests.
 - **Rules**: skills go forward if 2 clearly beats 1. Memory goes forward if 3 clearly beats 2. The graph goes forward only if 4 clearly beats 3. If it does not, the simpler setup stays.
 
 ## Stages
 
-1. **Check the benchmark.** Report download sizes and ask before downloading. Confirm that the servers work without keys and reset cleanly, and that an untouched database fails the checks.
-2. **Pilot**: 10 test tasks in all four setups and the reference, 50 runs, after the past tasks needed for them. Go on only if the reference passes at least 3 of 10 and no run gets round the registry. Pilot tasks are left out of the main result.
-3. **Main test**: 100 test tasks in four setups, 400 runs. If two setups disagree on a fifth of tasks, this can detect a gap of about 13 points, before the correction for three tests. A smaller real gain would be missed, and the result would say so.
-4. **Later, separately**: look-alike copies of systems, once this result is known.
+1. **Check the benchmark.** Done, finding 29.
+2. **First pilot, 30 runs**: 10 test tasks with tool search, with tool search and skills, and in the reference run. Go on only if the reference passes at least 3 of 10 and no run gets round the registry.
+3. **Past work, then a second pilot**: the agent runs the past tasks once with setup 2 (about 180 runs), then setups 3 and 4 run the same 10 pilot tasks (20 runs). Pilot tasks are left out of the main result. The number of past tasks may be cut to save usage, but only before setups 3 and 4 are run.
+4. **Main test**: 100 test tasks in four setups, 400 runs. If two setups disagree on a fifth of tasks, this can detect a gap of about 13 points, before the correction for three tests. A smaller real gain would be missed, and the result would say so.
+5. **Later, separately**: look-alike copies of systems, once this result is known.
 
 Weekly plan usage is checked before each batch, and nothing new starts at 98%.
 
