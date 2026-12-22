@@ -615,3 +615,19 @@ Ten tasks cannot rank the setups. What the pilot does show:
 **Not checked**: whether the right skill was read, and whether runs made changes nobody asked for.
 
 **Evidence**: `scripts/graph/gym_score.py`; runs in `.scratchpad/graph/gym/pilot-sonnet.jsonl` (git-ignored).
+
+## 32. Many of the benchmark's checks ask for things the request and policy never say (2026-12-22, looked into after the pilot, not planned in advance)
+
+The user asked whether the benchmark itself is bad. The seven tasks that Sonnet's reference runs failed in finding 31 were compared with the request, the policy and the tool descriptions. This is one reader's judgement, made after seeing the results.
+
+- **Four are unfair.** Both Teams tasks want the caller recorded in a field the tool calls optional and meant for phone-line calls; one of them wants a form of that field the tool does not describe. One IT support task wants a word containing "expectat", so "we expect your incident to be fully resolved" fails. One HR task says to alert whoever is in the new group, which has two members, but its check allows only one of them, and it wants four set words in a title.
+- **Two are arguable.** The printing task wants open incidents closed, which neither the request nor the policy says. The customer case task wants someone added to a group, which the policy implies and the request does not say; it also wants a report with no article attached although the request says to refer to one.
+- **One is fair.** The onboarding run left out the account number given in the request and the default priority set in the policy.
+
+If only the four unfair ones counted as done, the pilot would read 7 of 10 for the reference, 6 for tool search and 6 for tool search with skills. That is an illustration, not a result.
+
+**Low scores are normal here.** The benchmark's own table gives Claude Sonnet 4.6, with the needed tools handed over, 37% on HR, 36% on IT support, 33% on customer service and 47% on Teams. Artificial Analysis reports a best score of 51%. No human pass rate was found.
+
+**Others report faults too.** The project's issue list has an audit of contradictory and incomplete checks (issue 30) and a report of checks that can never pass because a number is stored as text (issue 28). Nine of our 369 tasks have that second fault, and finding 29 missed it.
+
+**Consequence**: passing or failing whole tasks on the checks as shipped is a poor measure for comparing search setups. The checks should be cleaned by a rule fixed in advance before any more runs. Cleaning would not remove the other limit: tool search is already close to the reference, so there is little room for better search to show.
