@@ -2,6 +2,8 @@
 
 *Written 2026-12-22, before any download or run. Changed the same day after the setup check (finding 29) and before any agent run: six faulty tasks left out, a smaller first pilot, and our own count of unrequested changes. Nothing here has been scored.*
 
+> **Stopped 2026-12-22 after the two pilots**, at the user's choice: many of the benchmark's checks were unfair (finding 32). Stages 3 to 5 were not run. The next test is in [appworld-plan.md](appworld-plan.md). The scripts named here and in findings 29 to 32 (`scripts/graph/gym_*.py`) were removed afterwards; they are in the history at commit `163c745e`.
+
 ## The question
 
 An agent gets a business request and has to find the right tools and the right company procedure in the registry. Four setups, each adding one thing to the one before:
