@@ -32,6 +32,8 @@ DEPARTMENTS: dict[str, str] = {
     "csm": "Customer service",
     "teams": "Microsoft Teams",
 }
+# The registry's security scan switched the Teams server off, so its tasks are left out.
+SCAN_FAILED: set[str] = {"teams"}
 # Faulty tasks (finding 29), by the last part of the task id.
 FAULTY: set[str] = {"a40b1f4e", "fce76046", "47b48a98", "47076c15", "6aab00b8", "e5dcfa22"}
 SAME_POLICY: float = 0.95
@@ -192,7 +194,7 @@ def main() -> None:
         mine = [t for t in tasks if t["domain"] == domain and t["task_id"][-8:] not in FAULTY]
         policy, kept = _main_policy(mine)
         skills += build_skills(domain, policy)
-        pool += kept
+        pool += kept if domain not in SCAN_FAILED else []
     split = split_tasks(pool)
     corpus = json.loads(args.corpus.read_text(encoding="utf-8"))
     corpus["servers"] += [_corpus_server(domain, tools[domain]) for domain in DEPARTMENTS]

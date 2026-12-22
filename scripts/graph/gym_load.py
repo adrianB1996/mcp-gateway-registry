@@ -3,6 +3,8 @@
 
 Plan: ``eval_docs/kg-ontology-search/context-graph-plan.md``.
 
+Start ``scripts/brain_eval/fake_servers.py`` with the same corpus first.
+
 Usage:
     uv run python scripts/graph/gym_load.py --skill-base-url URL [--skills-only]
 """
@@ -23,6 +25,7 @@ for _path in (str(_SCRIPTS_DIR), str(_REPO_ROOT)):
 
 from brain_eval.corpus import Corpus  # noqa: E402
 from brain_eval.harness import (  # noqa: E402
+    disabled_servers,
     load_servers,
     load_skills,
 )
@@ -37,8 +40,9 @@ from graph.gym_build import GYM_DIR  # noqa: E402
 logger = logging.getLogger(__name__)
 
 REGISTRY_URL: str = "http://localhost"
-# Tool calls never go through the gateway in this test, so this address is not contacted.
-UNUSED_SERVER_URL: str = "http://host.docker.internal:9100"
+# The stand-in servers of scripts/brain_eval/fake_servers.py, which the registry's security
+# scan reads. They must be running. Tool calls in this test never go to them.
+STAND_IN_URL: str = "http://host.docker.internal:9100"
 DEFAULT_CREDENTIALS: Path = _REPO_ROOT.parent / "brain-eval" / ".oauth-tokens" / "admin-bot.json"
 
 
@@ -61,8 +65,10 @@ def main() -> None:
     start = time.time()
     if not args.skills_only:
         corpus = Corpus.model_validate_json((GYM_DIR / "corpus.json").read_text(encoding="utf-8"))
-        count = load_servers(client, corpus.servers, UNUSED_SERVER_URL, InternalServiceRegistration)
-        logger.info(f"Loaded {count} servers")
+        count = load_servers(client, corpus.servers, STAND_IN_URL, InternalServiceRegistration)
+        # Search hides a server that failed its security scan, so say which ones did.
+        off = disabled_servers(client, corpus.servers)
+        logger.info(f"Loaded {count} servers; switched off by the security scan: {len(off)} {off}")
     skills = [
         SimpleNamespace(**skill)
         for skill in json.loads((GYM_DIR / "skills.json").read_text(encoding="utf-8"))
