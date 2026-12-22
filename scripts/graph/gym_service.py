@@ -204,7 +204,7 @@ def _call(state: State, run: Run, request: CallRequest) -> str:
     server, _, tool = request.tool.partition("/")
     if server != f"gym-{run.task['domain']}":
         run.events[-1]["error"] = True
-        return "Error: this server is not responding."
+        return "Error: you do not have access to this system. Trying again will not help."
     body = {"tool": tool, "arguments": request.arguments}
     reply = state.worker.post(f"/call/{run.database}", json=body).json()
     run.events[-1] |= {"error": reply["error"], "reply": reply["text"][:500]}
