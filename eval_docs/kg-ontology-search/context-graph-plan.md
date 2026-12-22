@@ -53,7 +53,7 @@ These 369 tasks, less the six faulty ones listed in finding 29, are the test poo
 - **Past work**: the agent runs the past tasks once with setup 2. Setups 3 and 4 learn from the same log. They never see the benchmark's pass or fail, since a real registry would not have it.
 - **Graph**: built by a script from the skills, the tool list and that log. Links are request to skill, skill to tool, and tool to the tool used next. Its answer has the same length limit as setup 3, and every item in it must also be in setup 3's data.
 - **Registry**: a separate test database, with the MCP-Atlas filler servers loaded so that search has about 5,000 tools to look through.
-- **Agent**: Claude Sonnet subagents, as in finding 27, so no API key is needed. Setups are run in mixed order, and each run starts from a fresh database.
+- **Agent**: Claude Haiku subagents, chosen by the user on 2026-12-22 before any run, so no API key is needed. One model does every run in every setup. If Haiku fails the first pilot's gate, the test stops and the user decides whether to repeat the pilot with Sonnet; results from two models are never mixed. Setups are run in mixed order, and each run starts from a fresh database.
 
 ## What decides it
 
