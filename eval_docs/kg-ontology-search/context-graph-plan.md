@@ -1,0 +1,80 @@
+# Test plan: does connecting skills, tools and past work in a graph help an agent finish business tasks?
+
+*Written 2026-12-22, before any download or run. Nothing here has been scored.*
+
+## The question
+
+An agent gets a business request and has to find the right tools and the right company procedure in the registry. Four setups, each adding one thing to the one before:
+
+1. **Tool search**: the registry's tool-level search.
+2. **Tool search and skills**: company procedures are also registered as skills the agent can find and read.
+3. **Tool search, skills and past work, as separate results**: the agent also sees which tools and skills were used for similar earlier requests.
+4. **The same, connected in a graph**: one answer that links the request to the procedure, the tools for its steps, and what earlier runs also needed.
+
+Setups 3 and 4 hold the same skills, tools and past work. Only the connections differ, so 4 against 3 tests the graph itself.
+
+A reference run gives the agent the full policy and the needed tools in its prompt, which is how the benchmark is normally run.
+
+## The benchmark: EnterpriseOps-Gym
+
+[Paper](https://arxiv.org/abs/2603.13594), [code](https://github.com/ServiceNow/EnterpriseOps-Gym), [data](https://huggingface.co/datasets/ServiceNow-AI/EnterpriseOps-Gym), Apache 2.0. 649 public tasks on MCP servers that run in Docker. A task passes only if every SQL check on the final database passes, and those checks cover unwanted changes too.
+
+Measured from the public data viewer:
+
+| Domain | Tasks | Different policy texts | Typical policy length (characters) | Tasks with a near-identical tool set to another task (overlap 0.8 or more) |
+|---|---|---|---|---|
+| HR | 102 | 21 | 12,444 | 35 |
+| IT support | 103 | 9 | 9,892 | 30 |
+| Customer service | 103 | 23 | 10,451 | 24 |
+| Teams | 61 | 5 | 14,499 | 8 |
+
+These 369 tasks are the test pool. The other four domains have short prompts, with too little procedure to turn into skills.
+
+### Others considered
+
+| Benchmark | Why not |
+|---|---|
+| Continual Orchestration Bench (arXiv 2612.00604) | Closest to repeated company work (128 episodes, 226 tools, policies that change), but not released yet. It has no skills and gives the agent every tool |
+| AutomationBench 1.5 (Zapier, MIT) | Policies hidden in the simulated apps, which is realistic. Only 30 public tasks, which its authors call easier, and not MCP servers |
+| Thinkingbox (Microsoft) | 507 tasks with shared policies and exact checks. The data could not be opened, and it needs a second model to play the user |
+| CRM-Agent-Bench (Salesforce) | 555 tasks. No public code or data found |
+| STATE-Bench (Microsoft, MIT) | Supplies past work, but its fixed user and judge are a paid GPT model |
+| AFTER, SkillEvolBench, SkillsBench | Real skills, but the tasks are mostly files and code, not finding MCP tools |
+| SOP-Bench (Amazon) | Written procedures, but built for Amazon Bedrock and non-commercial |
+| DejaVuBench | Related business tasks in sequence. No public code or data found |
+| ToolRet, SkillRet | Search only, so they cannot show whether a task was finished. ToolRet has no servers |
+| MCP-Atlas | No shared procedures, and only 43 tasks run live without keys |
+
+## Setup
+
+- **Skills**: each policy text is cut at its own headings by a script, one skill per procedure, wording unchanged. Facts about the user and the current session stay in the prompt. No skill is written or edited by hand, and none names a tool the policy does not name.
+- **Prompt**: the same in all four setups, with the policy removed and one sentence saying that tools and company procedures can be found in the registry.
+- **Split**: half the tasks in each domain are past work and half are test tasks, by a fixed hash of the task id. Test tasks whose needed tools overlap a past task by 0.8 or more are reported as "repeated", the rest as "new".
+- **Past work**: the agent runs the past tasks once with setup 2. Setups 3 and 4 learn from the same log. They never see the benchmark's pass or fail, since a real registry would not have it.
+- **Graph**: built by a script from the skills, the tool list and that log. Links are request to skill, skill to tool, and tool to the tool used next. Its answer has the same length limit as setup 3, and every item in it must also be in setup 3's data.
+- **Registry**: a separate test database, with the MCP-Atlas filler servers loaded so that search has about 5,000 tools to look through.
+- **Agent**: Claude Sonnet subagents, as in finding 27, so no API key is needed. Setups are run in mixed order, and each run starts from a fresh database.
+
+## What decides it
+
+- **Main measure**: tasks passed.
+- **Also reported**: share of checks passed, needed tools called, right skill read, searches, steps, tokens and time.
+- **Comparisons**: 2 against 1, 3 against 2, 4 against 3, paired by task. A gain is clear only when the bootstrap interval and the sign-flip test agree after Holm correction for three tests.
+- **Rules**: skills go forward if 2 clearly beats 1. Memory goes forward if 3 clearly beats 2. The graph goes forward only if 4 clearly beats 3. If it does not, the simpler setup stays.
+
+## Stages
+
+1. **Check the benchmark.** Report download sizes and ask before downloading. Confirm that the servers work without keys and reset cleanly, and that an untouched database fails the checks.
+2. **Pilot**: 10 test tasks in all four setups and the reference, 50 runs, after the past tasks needed for them. Go on only if the reference passes at least 3 of 10 and no run gets round the registry. Pilot tasks are left out of the main result.
+3. **Main test**: 100 test tasks in four setups, 400 runs. If two setups disagree on a fifth of tasks, this can detect a gap of about 13 points, before the correction for three tests. A smaller real gain would be missed, and the result would say so.
+4. **Later, separately**: look-alike copies of systems, once this result is known.
+
+Weekly plan usage is checked before each batch, and nothing new starts at 98%.
+
+## Risks
+
+- **Server images come from a personal Docker Hub account**, named in the benchmark's own README. They run pinned by digest on a network with no internet access, with no keys and no folders shared from this machine.
+- **The split into skills is ours**, so results cannot be compared with the benchmark's leaderboard.
+- **Setup 1 lacks the procedures entirely**, so 2 against 1 shows what having them in the registry is worth, not how well skills are searched. "Right skill read" covers that.
+- **Policies overlap.** Several texts differ by only a few words. Near-identical skills are merged when the script finds the same wording, and otherwise kept.
+- **Other papers are mixed on this idea.** In one controlled test, a graph of past decisions beat keyword search but gave fewer correct plans than showing the full history (arXiv 2611.19859). In another, raw past runs helped more on average than skills built from them (arXiv 2605.24117).
