@@ -54,6 +54,8 @@ These 369 tasks, less the six faulty ones listed in finding 29, leave 363. The t
 - **Graph**: built by a script from the skills, the tool list and that log. Links are request to skill, skill to tool, and tool to the tool used next. Its answer has the same length limit as setup 3, and every item in it must also be in setup 3's data.
 - **Registry**: a separate test database, with the MCP-Atlas filler servers loaded so that search has about 5,350 tools to look through. Searches go to the registry. Tool calls go straight to the benchmark's servers through the test service, not through the gateway, so that each run keeps its own database.
 - **Agent**: Claude Haiku subagents, chosen by the user on 2026-12-22 before any run, so no API key is needed. One model does every run in every setup. If Haiku fails the first pilot's gate, the test stops and the user decides whether to repeat the pilot with Sonnet; results from two models are never mixed. Setups are run in mixed order, and each run starts from a fresh database.
+- **Limits**: a search returns at most 10 tools, and in the setups with skills at most 5 skills. A run has 50 searches, skill reads and tool calls in all. A run that ends without a final answer is scored on its database as it stands.
+- **Filler tools**: 4,791 tools from public MCP servers and 220 from MCP-Atlas, by name and description only. No task needs one, and calling one returns an error.
 
 ## What decides it
 
