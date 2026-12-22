@@ -34,6 +34,18 @@ Go on only if all three hold:
 
 If only the second fails, the test stops, and the user is told why the failed tasks failed. The gate says whether the full test is worth running. It does not rank anything.
 
+## Second look: the hardest training tasks
+
+*Added 2026-12-22, after the pilot's result and before any run of this step. The user agreed to it.*
+
+The pilot's tasks were mostly easy, so this asks whether tool search alone fails often enough on hard tasks for skills or past work to have something to fix.
+
+- **Tasks**: all 18 training tasks at AppWorld's hardest level. They are 6 scenarios with 3 versions each, so they are not 18 separate tests. The report also counts how many scenarios failed.
+- **Setup**: tool-level search only, once per task, with the pilot's registry, agent, model and prompt.
+- **Limit**: 600 searches and calls a run instead of 300, because three of the reference solutions use 191 to 202 calls and the limit itself must not cause a failure.
+- **Gate**: if at least 5 of the 18 fail, the four-setup test is worth proposing. If fewer fail, AppWorld is dropped for this question. Each failure's cause is reported either way, since a graph can only fix those that come from missing know-how.
+- **Checks before any run**: all 18 reference solutions were replayed and passed every check. Each check was read against its request, each follows from it, and nothing was replaced.
+
 ## If the gate passes
 
 The four setups stay as agreed: tool search; with skills; with past work as a separate list; the same connected in a graph. Setups 3 and 4 hold the same information. Comparisons stay 2 against 1, 3 against 2 and 4 against 3, paired by task, clear only when the bootstrap interval and the sign-flip test agree after Holm correction.
