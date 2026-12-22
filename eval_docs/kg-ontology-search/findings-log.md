@@ -587,3 +587,31 @@ Ten tasks cannot rank the setups, and nothing here is a result about search or s
 **Not checked**: whether the right skill was read, and whether runs made changes nobody asked for.
 
 **Evidence**: `scripts/graph/gym_score.py`; runs in `.scratchpad/graph/gym/pilot.jsonl` (git-ignored).
+
+## 31. First pilot repeated with Sonnet: it just passes the gate, but most failures come from the agent's judgement, not from finding tools (2026-12-22, gate fixed before the run)
+
+The same 10 tasks and wording as finding 30, 30 runs, all by Claude Sonnet 5.5 subagents. The reference runs went first and passed 3 of 10, exactly the gate, so the other 20 were run. The Haiku runs are not mixed in.
+
+| Mean per run | Reference | Tool search | Tool search and skills |
+|---|---|---|---|
+| Tasks passed, of 10 | 3 | 2 | 3 |
+| Share of checks passed | 0.70 | 0.63 | 0.65 |
+| Share of needed tools called | 0.89 | 0.75 | 0.64 |
+| Needed tools shown by search | not used | 0.82 | 0.78 |
+| Calls to another department's system | 0 | 0.8 | 0.3 |
+| Searches | 0 | 8.1 | 7.6 |
+| Skills read | 0 | 0 | 2.9 |
+| Seconds | 22 | 48 | 55 |
+
+Ten tasks cannot rank the setups. What the pilot does show:
+
+- **There is little room between the setups.** Two tasks passed in all three and six failed in all three. Only two differed. Tool search is already within one task of an agent that is handed everything.
+- **The same mistakes repeat whatever the setup.** In both Teams tasks, every run started the call without recording who was calling. In the printing task, every run retired the service and left its open incidents alone. In the escalation task, every run missed the same two checks.
+- **Search did miss tools that mattered in some runs.** The tool that adds someone to a group was never shown in three of the four runs that needed it for the onboarding and customer case tasks, and in the fourth it was shown and not used. The tool that updates an incident was never shown in either printing run. The reference had these tools and still failed those three tasks.
+- **No run got round the registry.** All 30 transcripts were checked: every shell command went through the test's own command, and no agent called a tool search had not shown it. No run took the corrected wrong-system message for an outage.
+
+**What this means for the next stage.** Setups 3 and 4 learn from the agent's own past runs without being told which ones went well. If the agent makes the same mistake every time, that record will repeat it. A gain from past work is therefore less likely than hoped unless the record also says how each job turned out. That is a change to the plan and has to be settled before setups 3 and 4 are run. The past runs themselves are the same either way.
+
+**Not checked**: whether the right skill was read, and whether runs made changes nobody asked for.
+
+**Evidence**: `scripts/graph/gym_score.py`; runs in `.scratchpad/graph/gym/pilot-sonnet.jsonl` (git-ignored).
