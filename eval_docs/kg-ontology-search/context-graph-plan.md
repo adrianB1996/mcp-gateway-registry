@@ -28,7 +28,7 @@ Measured from the public data viewer:
 | Customer service | 103 | 23 | 10,451 | 24 |
 | Teams | 61 | 5 | 14,499 | 8 |
 
-These 369 tasks, less the six faulty ones listed in finding 29, are the test pool: 363 tasks. The other four domains have short prompts, with too little procedure to turn into skills.
+These 369 tasks, less the six faulty ones listed in finding 29, leave 363. The test pool is the 267 of those that follow their department's most common policy, or a version at least 95% the same word for word: HR 47, IT support 85, customer service 82, Teams 53. The other 96 follow policies different enough to need their own skills, which would put several conflicting versions of one procedure in the registry. That is a look-alike problem and is left for later. The other four domains have short prompts, with too little procedure to turn into skills.
 
 ### Others considered
 
@@ -47,12 +47,12 @@ These 369 tasks, less the six faulty ones listed in finding 29, are the test poo
 
 ## Setup
 
-- **Skills**: each policy text is cut at its own headings by a script, one skill per procedure, wording unchanged. Facts about the user and the current session stay in the prompt. No skill is written or edited by hand, and none names a tool the policy does not name.
+- **Skills**: each department's most common policy is cut at its own headings by a script (`scripts/graph/gym_build.py`), one skill per procedure, wording unchanged. Rules, roles and allowed values that apply to every procedure go in one general-rules skill per department, and each procedure points to it. That gives 35 skills, held in a public repository because the registry loads skills by web address. A line giving today's date stays in the prompt. No skill is written or edited by hand, and none names a tool the policy does not name.
 - **Prompt**: the same in all four setups, with the policy removed and one sentence saying that tools and company procedures can be found in the registry.
-- **Split**: half the tasks in each domain are past work and half are test tasks, by a fixed hash of the task id. Test tasks whose needed tools overlap a past task by 0.8 or more are reported as "repeated", the rest as "new".
+- **Split**: half the tasks in each domain are past work and half are test tasks, by a fixed hash of the task id: 132 past and 135 test. The pilot takes its 10 from the test half, from each domain in turn, which leaves 125. Test tasks whose needed tools overlap a past task by 0.8 or more are reported as "repeated", the rest as "new".
 - **Past work**: the agent runs the past tasks once with setup 2. Setups 3 and 4 learn from the same log. They never see the benchmark's pass or fail, since a real registry would not have it.
 - **Graph**: built by a script from the skills, the tool list and that log. Links are request to skill, skill to tool, and tool to the tool used next. Its answer has the same length limit as setup 3, and every item in it must also be in setup 3's data.
-- **Registry**: a separate test database, with the MCP-Atlas filler servers loaded so that search has about 5,000 tools to look through.
+- **Registry**: a separate test database, with the MCP-Atlas filler servers loaded so that search has about 5,350 tools to look through. Searches go to the registry. Tool calls go straight to the benchmark's servers through the test service, not through the gateway, so that each run keeps its own database.
 - **Agent**: Claude Haiku subagents, chosen by the user on 2026-12-22 before any run, so no API key is needed. One model does every run in every setup. If Haiku fails the first pilot's gate, the test stops and the user decides whether to repeat the pilot with Sonnet; results from two models are never mixed. Setups are run in mixed order, and each run starts from a fresh database.
 
 ## What decides it
@@ -77,5 +77,5 @@ Weekly plan usage is checked before each batch, and nothing new starts at 98%.
 - **Server images come from a personal Docker Hub account**, named in the benchmark's own README. They run pinned by digest on a network with no internet access, with no keys and no folders shared from this machine.
 - **The split into skills is ours**, so results cannot be compared with the benchmark's leaderboard.
 - **Setup 1 lacks the procedures entirely**, so 2 against 1 shows what having them in the registry is worth, not how well skills are searched. "Right skill read" covers that.
-- **Policies overlap.** Several texts differ by only a few words. Near-identical skills are merged when the script finds the same wording, and otherwise kept.
+- **Policies overlap.** A task whose policy is a near-copy of the common one gets skills with the common wording, which can differ from its own in a few lines, such as a default status. The reference run sees the task's own text, so it has a small advantage there. All four setups are affected alike.
 - **Other papers are mixed on this idea.** In one controlled test, a graph of past decisions beat keyword search but gave fewer correct plans than showing the full history (arXiv 2611.19859). In another, raw past runs helped more on average than skills built from them (arXiv 2605.24117).
