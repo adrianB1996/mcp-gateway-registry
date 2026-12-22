@@ -2,6 +2,8 @@
 
 *Written 2026-12-22, before any download or run of this test, and amended the same day after the setup check, before any agent run. Replaces [context-graph-plan.md](context-graph-plan.md), which stopped after its pilots because many of that benchmark's checks were unfair (finding 32).*
 
+**Status, 2026-12-22: stopped at the gate.** The reference passed 19 of 20 and tool search 18 of 20, so there was no gap to close (finding 33). The four setups were not built.
+
 ## Why AppWorld, and what is different from last time
 
 [AppWorld](https://github.com/StonyBrookNLP/appworld) has 750 tasks over 9 everyday apps with 457 APIs, Apache 2.0. A task passes only if the final state of every app is right, any route to it counts, and unrequested changes fail it.

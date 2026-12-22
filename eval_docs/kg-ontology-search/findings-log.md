@@ -631,3 +631,34 @@ If only the four unfair ones counted as done, the pilot would read 7 of 10 for t
 **Others report faults too.** The project's issue list has an audit of contradictory and incomplete checks (issue 30) and a report of checks that can never pass because a number is stored as text (issue 28). Nine of our 369 tasks have that second fault, and finding 29 missed it.
 
 **Consequence**: passing or failing whole tasks on the checks as shipped is a poor measure for comparing search setups. The checks should be cleaned by a rule fixed in advance before any more runs. Cleaning would not remove the other limit: tool search is already close to the reference, so there is little room for better search to show.
+
+## 33. On AppWorld, Sonnet with tool search passes 18 of 20 practice tasks, so there is no gap for a graph to close (2026-12-22, gate fixed before the run)
+
+20 practice tasks, each done once in each setup by a fresh Claude Sonnet subagent, 40 runs, among 535 servers. The plan is [appworld-plan.md](appworld-plan.md).
+
+| Setup | Tasks passed | Typical time | Typical searches | Typical tool calls |
+|---|---|---|---|---|
+| Tool-level search | 18 of 20 | 30 s | 5 | 19 |
+| Handed the tools AppWorld's own solution uses | 19 of 20 | 21 s | 0 | 17 |
+
+Typical means the median.
+
+**Gate: stop.** The reference passed at least 10 of 20, and no run got round the command. But tool search passed only 1 fewer than the reference, and the gate needed 4.
+
+**Why the three runs failed:**
+
+- One task (`3ab5b8b_2`) failed in both setups in the same way: the agent read the request more widely than it was written and changed records it should have left alone.
+- One task (`37a8675_1`) failed with tool search only. A payment was refused for lack of funds, and the agent marked the task complete without topping up, though search had shown it the top-up tool. The reference agent topped up and passed. Its short list held the payment card tool, which may have been a hint.
+
+None of the three failed because search could not find a tool.
+
+**What it means:** with a capable model and tool-level search, finding tools is not what stops these tasks. A graph, or past work, could at most win back 2 tasks of 20 here, too few to measure. The one cost of searching is time: the same task took a median of 6 seconds longer with search, and longer on 17 of 20.
+
+**Limits:**
+
+- One run per task, on 20 tasks.
+- The tasks were mostly easy: by AppWorld's own rating, 10 were at the lowest level, 8 in the middle and 2 at the hardest (both of those passed in both setups). In its hardest split, 195 of 417 tasks are at the top level.
+- AppWorld is public, so Sonnet may have seen it in training.
+- The nine AppWorld apps were switched on by hand after the security scan switched them off. In a real registry, search would not have shown them until someone reviewed them.
+
+**Checks:** all 40 transcripts were scanned. Every run used only the test's command and its own scratch files, and none opened the test's code, data or results.
