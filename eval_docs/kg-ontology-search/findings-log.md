@@ -490,3 +490,37 @@ With the five breaking runs dropped, the passes are 4 of 5, 4 of 6 and 5 of 5.
 **So what**: a Claude-class agent completes most of these tasks whichever way it gets its tools, so the local agent's failures in tests 1 to 3 were the agent, not the search. Before any held-out run, the procedure needs a way to keep subagents to the command, for example a firmer rule against filtering output, or a check that refuses anything but the command. Either change must be fixed in the plan, and the pilot rerun, before the 108 held-out runs.
 
 **Evidence** (git-ignored): `.scratchpad/graph/atlas/agent/claude.jsonl` (rows with model `sonnet-subagent`), `claude-judged.jsonl`, `claude-judge.log`, `claude-service.log`. Scripts: `scripts/graph/atlas_claude_service.py`, `atlas_agent_cli.py`, `atlas_claude_prompts.py`. The run ledger with each run's token, tool-use and time counts and the transcript-check notes is kept outside the repository.
+
+## 27. Agent test 4 held-out runs: graph search does not pass clearly more tasks than tool-level search, so PR 1 goes upstream (2026-12-22, plan fixed before the run)
+
+Setup as fixed in the plan, with the change made after the pilot: a fresh Claude Code subagent on `sonnet` per run, reaching tools only through the command, and allowed to filter the command's output with standard command line tools. 36 held-out tasks in all three setups, 108 runs, recorded as model `sonnet-subagent-v2`. Up to ten runs went at once. Answers were judged by `qwen3:14b` with MCP-Atlas's claim rule: a task passes at a coverage of 0.75 or more.
+
+| 36 held-out tasks | Passed | Coverage | Called every needed tool | Answer submitted | Searches | Steps | Seconds | Subagent tokens |
+|---|---|---|---|---|---|---|---|---|
+| Tools handed over | 25 | 0.75 | 6 | 36 | 0 | 8.6 | 116 | 78,800 |
+| Shared memory over tool-level search | 22 | 0.69 | 3 | 32 | 3.0 | 11.3 | 104 | 81,600 |
+| Shared memory over graph search | 23 | 0.69 | 5 | 33 | 2.3 | 11.1 | 87 | 82,300 |
+
+Searches, steps and seconds are means over the runs that submitted an answer. Each setup hit the 30-step limit once.
+
+**The decision** (paired over the 36 tasks, bootstrap and sign-flip on the same seed as before):
+
+- **Passed**: graph search passes one more task than tool-level search (5 tasks up, 4 down). The difference is +2.8 points, with a 95% interval of -13.9 to +19.4 and p = 1.0. That is not clearly more, so by the plan graph search does not become a PR, and finding 19 stands: tool-level search (PR 1) goes upstream.
+- **Coverage**: -0.6 points, interval -13.6 to +12.0, p = 0.93.
+- **Searches and time**: graph search used fewer searches (2.3 against 3.0 a task, p = 0.02) and finished faster (18 seconds less a task, p = 0.002). Steps and tokens did not differ clearly. These are secondary measures; they do not change the decision, but they show graph search costs no more.
+
+**The side question**: against tools handed over, tool-level search passes 8.3 points fewer tasks (interval -22.2 to +5.6, p = 0.45) and graph search 5.6 points fewer (interval -19.4 to +8.3, p = 0.70). Neither gap is clear, but 36 tasks cannot rule out a drop of about 20 points. Searching costs the agent about 3 more steps and 3,000 more tokens a task.
+
+**Runs with no answer**: 7 runs never ran the answer command, 4 with tool-level search and 3 with graph search, none with tools handed over. They count as failed. Each agent wrote its reply in its final report instead, and some said they had submitted it. On the 30 tasks where all three setups submitted an answer, the passes are 22, 21 and 22, the same picture.
+
+**Harness notes**:
+
+- **Claude Code's own safety check blocked some calls.** On the film-review task, both search setups tried the site's internal data addresses through the sandbox's fetch tool, were blocked and gave no answer. One tool-level git-history run was blocked when it tried to run git through the sandbox's code tool. These are blocks by Claude Code's auto mode, not by the test, and they fall on the search setups.
+- **Void runs**: 32 runs were cut off and run again under new ids, and the cut-off attempts are left out. 13 stopped when the Claude subscription's 5-hour usage limit was reached and Docker stopped at the same time; 10 failed because registry search was down after Docker restarted; 9 stopped at the 5-hour limit on 2026-12-20. None of them had submitted an answer.
+- **Registry search after a Docker restart**: the shared log folder came back owned by root, nginx could not open its access log, and the registry kept falling back to a bare config with no search. Giving the folder back to the registry's user and restarting the registry fixed it both times.
+- **Judge stalls**: twice a single judge request waited until the 10-minute timeout. Judging the same claims again took 2 to 4 seconds each; the judge resumed with no change and finished.
+- **Not checked**: the runs flagged by the transcript check were not all read by hand, and scratch files that concurrent runs may have shared in the temp folder were not checked.
+
+**So what**: on live tools with a Claude-class agent, shared memory over graph search finishes about as many tasks as shared memory over tool-level search, with fewer searches and in less time. The plan asked for clearly more passed tasks, and 36 tasks show no such gain, so the decision from finding 19 holds: tool-level search (PR 1) is the change to raise upstream, and the graph stays research. Both search setups finish about as many tasks as handing the agent its tools, within what 36 tasks can show.
+
+**Evidence** (git-ignored): `.scratchpad/graph/atlas/agent/claude.jsonl` (rows with model `sonnet-subagent-v2`), `claude-v2-clean.jsonl` (the 101 submitted answers, void runs removed), `claude-v2-judged.jsonl`, `judge-v2.log`, `claude-service.log`. Scripts: `scripts/graph/atlas_claude_service.py`, `atlas_agent_cli.py`, `atlas_claude_prompts.py`, `atlas_judge.py`. The run ledger, the run state with the void runs, and the scoring script are kept outside the repository.
