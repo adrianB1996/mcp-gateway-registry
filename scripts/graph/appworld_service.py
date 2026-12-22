@@ -263,7 +263,7 @@ def _tool_list(
         app, _, name = tool_id.removeprefix("aw-").partition("/")
         tool = state.apps[app]["apis"][name]["tool"]
         tools.append(
-            {"tool": tool_id, "description": tool.description, "arguments": tool.inputSchema}
+            {"tool": tool_id, "description": tool.description, "arguments": tool.input_schema}
         )
     run.shown |= {tool["tool"] for tool in tools}
     return json.dumps({"tools": tools})
