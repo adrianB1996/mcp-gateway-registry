@@ -37,3 +37,15 @@ What the result decides: the PR keeps MiniLM as the default either way (it ships
 - One run per setting; the corpora are fixed, so reruns would give the same ranking unless the model is non-deterministic.
 - Ollama models run on the local GPU; their timings do not transfer to a hosted endpoint.
 - Server, agent and skill results also change with the model; only tool ranking is measured here.
+
+## Added before any ToolRet run: ToolRet (2026-12-22)
+
+[ToolRet](https://arxiv.org/abs/2503.01763) (Hugging Face `mangopy/ToolRet-Tools` and `mangopy/ToolRet-Queries`) is a public tool-retrieval benchmark: 44,453 tools and 7,961 queries from 35 earlier datasets, each query with its correct tools. Its sources keep their own licenses, so the data stays out of the repository.
+
+ToolRet tools have no servers, so it cannot test one vector per server against one per tool. It tests what PR 1 adds: ranking each tool by its own search document, over a large corpus, with each embedding model.
+
+- **Method**: each tool becomes a PR 1 tool document with the registry's own code, inside the PR 1 image: `tool_embedding_text` (name, description, parameter names; no server context, since ToolRet has none), embedded with the registry's embedding client for each of the four models, then ranked over the whole corpus by `_rank_tool_documents` (vector and keyword scores fused, the registry's default). Queries are sent without ToolRet's instructions, as an agent's search reaches the registry.
+- **Measures**: ToolRet's own, NDCG@10 and completeness@10 (all correct tools in the top 10), averaged within its three groups (web, code, customized) and then across them, as the paper reports. Also recall@10.
+- **Check against the paper**: the same pipeline with the vector score alone and MiniLM should land near the paper's MiniLM figure without instructions (NDCG@10 16.30). A large gap means the pipeline differs from theirs and is reported as such.
+- **Comparisons**: each Ollama model against MiniLM, both fused, paired over the queries (bootstrap and sign-flip on NDCG@10, Holm across the three). Fused against vector alone for MiniLM, to show what the keyword part adds.
+- **Mapping fixed now**: name from `name` (else `api_call`); description from `description` (else `func_description`, else `description_for_human`); parameter names from `parameters.properties`, else the keys of `parameters`, else the `name` of each entry in `required_parameters` and `optional_parameters`. A tool with no description gets the start of its documentation text (up to 500 characters).
