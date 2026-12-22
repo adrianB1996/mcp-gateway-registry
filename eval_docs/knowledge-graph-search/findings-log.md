@@ -895,3 +895,23 @@ Arm C is ahead in each pair of runs. Arm B falls from round 1 to round 3 because
 - **So what**: the upstream claim stands with smaller MCP-Atlas numbers. Any earlier comparison that used tool-level search on MCP-Atlas, including the graph tests, had a baseline helped by load order.
 - **Action**: load benchmark servers in a shuffled order from now on. Recheck the graph comparison on MCP-Atlas against the fixed tool-level search before relying on it.
 - **Status**: done for PR 1; the graph recheck is open.
+
+## 73. Keyword matching adds a small, unproven gain to tool-level search, and BM25 adds nothing more
+
+- **Found**: an offline replay ranked the same tools for the same queries five ways, with the default embedding model ([plan](tool-ranking-methods-plan.md), fixed before scoring).
+
+  | Ranking | Right tool first (167 searches) | Right copy among 10 (40) | MCP-Atlas step by step (250 tasks) | MCP-Atlas full message |
+  |---|---|---|---|---|
+  | Vector only | 0.922 | 0.925 | 0.108 | 0.083 |
+  | Vector + simple keyword score (PR 1) | 0.952 | 0.925 | 0.123 | 0.095 |
+  | Vector + BM25 | 0.928 | 0.850 | 0.128 | 0.082 |
+  | Simple keyword score only | 0.910 | 0.775 | 0.101 | 0.070 |
+  | BM25 only | 0.898 | 0.575 | 0.119 | 0.060 |
+
+  - No difference between the first three is clear after Holm correction over 12 tests. Adding the simple keyword score is level or ahead of vector only on all four measures. BM25 in its place is ahead on one and behind on three.
+- **The replay failed its check at first, for a reason outside ranking**: right tool first came out at 0.922 against 0.863 live. The registry's security scan had switched off Microsoft Learn and Context7 in the live runs ([finding 34](#34-the-registrys-security-scan-disables-two-real-widely-used-mcp-servers)), so 16 of the 183 tool searches could not succeed on either side. Without them the replay gives 0.952 and so does the live run. This exclusion was made after seeing scores, and applies to every method alike.
+- **Correction to findings 71 and 72**: "219 lookups: right tool first" includes 36 searches for a server, which the setting does not affect, and the 16 above. On the 167 tool searches that could succeed, upstream's search scores 0.772 and tool-level search 0.952 (p < 0.001). Counting the 16 as misses gives 0.705 and 0.869.
+- **Evidence**: [rank.py](../../evaluations/knowledge-graph-search/runs/2026-12-22-tool-ranking-methods/rank.py). MCP-Atlas data is not committed.
+- **So what**: PR 1 already does hybrid search. Most of its gain comes from giving each tool its own vector. BM25 is not worth adding to it. BM25 settings were standard and untuned, and a corpus with many ids or rare terms could favour it.
+- **Action**: keep the simple keyword score, which matches how the registry ranks everything else. No BM25 follow-up.
+- **Status**: done.
