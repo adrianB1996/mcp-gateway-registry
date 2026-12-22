@@ -4,6 +4,7 @@ import json
 
 import pytest
 from graph.appworld_bridge import build_request
+from graph.appworld_service import required_tools
 from graph.appworld_skills import Skill, SkillSet, check
 
 APIS = "http://apis"
@@ -93,3 +94,20 @@ def test_hide_server_tools_drops_per_server_lists_only():
     shown = json.loads(hide_server_tools(json.dumps(answer)))
     assert shown == {"servers": [{"path": "/aw-x"}], "tools": [{"tool_name": "a"}]}
     assert hide_server_tools("not json") == "not json"
+
+
+class TestRequiredTools:
+    """The reference run gets the tools the reference solution names."""
+
+    def test_adds_the_final_call(self, tmp_path):
+        """Each named API is listed once, and the call that ends a task is always there."""
+        folder = tmp_path / "tasks" / "t_1" / "ground_truth"
+        folder.mkdir(parents=True)
+        (folder / "compiled_solution.py").write_text(
+            "apis.shop.login()\napis.shop.show_cart()\napis.shop.show_cart()\n", encoding="utf-8"
+        )
+        assert required_tools(tmp_path, "t_1") == [
+            "aw-shop/login",
+            "aw-shop/show_cart",
+            "aw-supervisor/complete_task",
+        ]

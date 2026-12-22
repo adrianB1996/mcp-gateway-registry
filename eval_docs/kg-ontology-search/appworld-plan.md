@@ -1,6 +1,6 @@
 # Test plan: does past work, plain or as a graph, help an agent finish tasks on AppWorld?
 
-*Written 2026-12-22, before any download or run of this test. Replaces [context-graph-plan.md](context-graph-plan.md), which stopped after its pilots because many of that benchmark's checks were unfair (finding 32).*
+*Written 2026-12-22, before any download or run of this test, and amended the same day after the setup check, before any agent run. Replaces [context-graph-plan.md](context-graph-plan.md), which stopped after its pilots because many of that benchmark's checks were unfair (finding 32).*
 
 ## Why AppWorld, and what is different from last time
 
@@ -12,14 +12,14 @@ Its limits: the tasks are personal ones, not business ones, and it comes without
 
 ## First step: a pilot of 40 runs
 
-- **Tasks**: 20 from the practice split (`dev`, 60 tasks), one from each scenario, picked by a fixed hash of the task id. If `dev` turns out not to hold 20 scenarios, the 20 are spread as evenly as its scenarios allow.
-- **Two setups**: the registry's tool-level search, and a reference run that is handed the tools AppWorld lists as needed. Order is mixed.
+- **Tasks**: 20 from the practice split (`dev`, 57 tasks in 19 scenarios in this release), one from each scenario and one more, picked by a fixed hash of the task id.
+- **Two setups**: the registry's tool-level search, and a reference run that is handed the 5 to 10 tools AppWorld's own solution uses, plus the call that ends a task. Order is mixed.
 - **Agent**: a fresh Claude Sonnet subagent for each run, using one command that searches, calls a tool or finishes. It may loop over or filter that command, since tasks need about 40 calls. Both setups get the same prompt, including the sentence from finding 18 on how app logins work.
 - **Limit**: 300 searches and calls a run. The longest reference solution outside the hardest split uses 244.
 - **Registry**: a new test database with AppWorld's apps among the same 525 real servers as in finding 17. A search returns at most 10 tools. The security scan stays on. If it switches off an AppWorld app, stop and ask the user.
 - **Worlds**: each run has its own AppWorld servers, because one server holds one task. At most five runs at once.
 
-**Before any agent run**: replay the reference solutions of all 20 tasks through the bridge, and read their checks against the request and the API docs. A task that does not replay, or that checks something neither one says, is replaced by the next in hash order, and the replacement is written here.
+**Before any agent run**: replay the reference solutions of all 20 tasks through the bridge, and read their checks against the request and the API docs. A task that does not replay, or that checks something neither one says, is replaced by the next in hash order, and the replacement is written here. **Done: all 20 replays passed every check, each check follows from its request, and nothing was replaced.**
 
 ## Gate, fixed now
 
@@ -36,7 +36,7 @@ If only the second fails, the test stops, and the user is told why the failed ta
 The four setups stay as agreed: tool search; with skills; with past work as a separate list; the same connected in a graph. Setups 3 and 4 hold the same information. Comparisons stay 2 against 1, 3 against 2 and 4 against 3, paired by task, clear only when the bootstrap interval and the sign-flip test agree after Holm correction.
 
 - **Skills** are written from the API docs alone, by a model that sees no task (`scripts/graph/appworld_skills.py`), and frozen before any run. AppWorld asks that its data is not posted in readable form, so they cannot go in a public repository. The test service gives them out instead of the registry.
-- **Past work** comes from the 105 training tasks. AppWorld's rules forbid learning from its test tasks, so past work teaches how the apps behave, not a version of the same task.
+- **Past work** comes from the 90 training tasks (30 scenarios, none shared with the test splits). AppWorld's rules forbid learning from its test tasks, so past work teaches how the apps behave, not a version of the same task.
 - **What the record says about each past job** is settled before setups 3 and 4 are built. The agent's own runs carry no outcome, and an agent that repeats a mistake would teach it (finding 31).
 - **Main test**: tasks from the test splits, which are only scored, never read. The number is set from the pilot's usage, before the run.
 
@@ -44,4 +44,4 @@ The four setups stay as agreed: tool search; with skills; with past work as a se
 
 - No AppWorld task text, API output or transcript is committed or posted. Only task ids and totals.
 - No API keys or paid services. Plan usage is checked before each batch, and nothing new starts at 98% of the week.
-- The download (the `appworld` package, its unpacked app code and its data, 178 MB last time) needs the user's yes first.
+- The download (the `appworld` package, its unpacked app code and its data, 182 MB) was approved by the user on 2026-12-22. AppWorld's code runs only in Docker.
