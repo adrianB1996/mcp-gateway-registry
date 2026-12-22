@@ -662,3 +662,33 @@ None of the three failed because search could not find a tool.
 - The nine AppWorld apps were switched on by hand after the security scan switched them off. In a real registry, search would not have shown them until someone reviewed them.
 
 **Checks:** all 40 transcripts were scanned. Every run used only the test's command and its own scratch files, and none opened the test's code, data or results.
+
+## 34. On AppWorld's hardest training tasks, tool search passes 14 of 18, and none of the 4 failures is about finding tools (2026-12-22, gate fixed before the run)
+
+All 18 training tasks at AppWorld's hardest level, each done once by a fresh Claude Sonnet subagent with tool-level search, with the same registry and brief as finding 33. They are 6 scenarios with 3 versions each.
+
+| Tasks passed | Scenarios with a failure | Typical time | Typical searches | Typical tool calls |
+|---|---|---|---|---|
+| 14 of 18 | 2 of 6 | 43 s | 6 | 46.5 |
+
+Typical means the median.
+
+**Gate: not met.** It needed at least 5 failures and there were 4, so AppWorld is dropped for this question.
+
+**Why the four runs failed:**
+
+- **Three are a fault in the benchmark** (`b0a8eae_1`, `_2`, `_3`, one scenario). Its check adds up song lengths, which the tool descriptions give in seconds, and compares the total with a length in minutes. The only answer it accepts is a playlist of one song, under five minutes long, for a need of 30 or 60 minutes. The agents converted the units and picked or built longer playlists. In `_2` the longest existing playlist was about 43 minutes, short of the 60 needed, so that run was not fully right either.
+- **One is a gap in our brief** (`afc0fce_2`). The agent took "friends" to mean the friends list in the payments app. AppWorld means the phone's contacts, and its [own agent instructions](https://raw.githubusercontent.com/StonyBrookNLP/appworld/main/experiments/prompts/react_code_agent/instructions.txt) say so, but ours did not. The two lists share 5 people. The agent handled exactly the payments its reading gives, and the check expects exactly those the other reading gives.
+
+**Correction:** the plan said every check had been read and followed from its request. That was wrong for the playlist scenario. Replaying the reference solution could not catch it, because the solution makes the same units mistake.
+
+**What it means:** leaving out the three faulty checks, tool search passed 14 of 15, and the one failure came from a missing rule about what a word means here. That is one example of know-how that search over tools does not supply. It is not evidence that a graph would supply it better than one sentence in a brief or a skill.
+
+**Limits:**
+
+- One run per task, 6 scenarios, and no reference runs with the tools handed over.
+- The missing rule was in the pilot's brief too. AppWorld's instructions also tell agents to do only what was asked, which ours did not, and that may bear on `3ab5b8b_2` in finding 33. Neither was rerun.
+- The causes were found after the scores were known. The gate result does not depend on them.
+- AppWorld is public, and its apps were switched on by hand after the security scan, as in finding 33.
+
+**Checks:** all 18 transcripts were scanned. Every run used only the test's command and its own scratch files. No run came near the 600-call limit; the longest used 170.

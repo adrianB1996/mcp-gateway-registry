@@ -2,7 +2,7 @@
 
 *Written 2026-12-22, before any download or run of this test, and amended the same day after the setup check, before any agent run. Replaces [context-graph-plan.md](context-graph-plan.md), which stopped after its pilots because many of that benchmark's checks were unfair (finding 32).*
 
-**Status, 2026-12-22: stopped at the gate.** The reference passed 19 of 20 and tool search 18 of 20, so there was no gap to close (finding 33). The four setups were not built.
+**Status, 2026-12-22: stopped at the gate.** The reference passed 19 of 20 and tool search 18 of 20, so there was no gap to close (finding 33). On the 18 hardest training tasks tool search passed 14, one failure short of that step's gate (finding 34). The four setups were not built, and AppWorld is dropped for this question.
 
 ## Why AppWorld, and what is different from last time
 
@@ -44,7 +44,9 @@ The pilot's tasks were mostly easy, so this asks whether tool search alone fails
 - **Setup**: tool-level search only, once per task, with the pilot's registry, agent, model and prompt.
 - **Limit**: 600 searches and calls a run instead of 300, because three of the reference solutions use 191 to 202 calls and the limit itself must not cause a failure.
 - **Gate**: if at least 5 of the 18 fail, the four-setup test is worth proposing. If fewer fail, AppWorld is dropped for this question. Each failure's cause is reported either way, since a graph can only fix those that come from missing know-how.
-- **Checks before any run**: all 18 reference solutions were replayed and passed every check. Each check was read against its request, each follows from it, and nothing was replaced.
+- **Checks before any run**: all 18 reference solutions were replayed and passed every check. Each check was read against its request and nothing was replaced. **Correction after the run:** one scenario's check was faulty and this reading missed it (finding 34).
+
+**Result: 4 of 18 failed, so the gate was not met.** Three of the four come from that faulty check and one from a rule missing in our brief (finding 34).
 
 ## If the gate passes
 
