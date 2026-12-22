@@ -524,3 +524,23 @@ Searches, steps and seconds are means over the runs that submitted an answer. Ea
 **So what**: on live tools with a Claude-class agent, shared memory over graph search finishes about as many tasks as shared memory over tool-level search, with fewer searches; its shorter run times are confounded by run order. The plan asked for clearly more passed tasks, and 36 tasks show no such gain, so the decision from finding 19 holds: tool-level search (PR 1) is the change to raise upstream, and the graph stays research. Both search setups finish about as many tasks as handing the agent its tools, within what 36 tasks can show.
 
 **Evidence** (git-ignored): `.scratchpad/graph/atlas/agent/claude.jsonl` (rows with model `sonnet-subagent-v2`), `claude-v2-clean.jsonl` (the 101 submitted answers, void runs removed), `claude-v2-judged.jsonl`, `judge-v2.log`, `claude-service.log`. Scripts: `scripts/graph/atlas_claude_service.py`, `atlas_agent_cli.py`, `atlas_claude_prompts.py`, `atlas_judge.py`. The run ledger, the run state with the void runs, and the scoring script are kept outside the repository.
+
+## 28. Recheck against the corrected tool-level search: graph search finds clearly more of the needed tools on MCP-Atlas, even with no history (2026-12-22, rescored from saved runs, not planned in advance)
+
+The tool-level search scores used in findings 11 to 21 (0.146 to 0.149 step by step) were too high, because ties between tools followed the order servers were loaded and the MCP-Atlas servers were loaded first. The fixed code scores 0.126. The saved graph and memory runs were scored again against it, on the same 250 test tasks.
+
+| Needed tools in the top 10 | Step by step | Full message |
+|---|---|---|
+| Tool-level search, fixed | 0.126 | 0.095 |
+| Graph search with server context only, no history | 0.179 | 0.135 |
+| Graph search with server context and usage links, no skills | 0.213 | 0.136 |
+| Graph search with server context, usage links and skills | 0.455 | 0.389 |
+| Tool-level search with shared memory (full history) | 0.515 | 0.490 |
+
+- **Server context only against fixed tool-level search**: +0.053 step by step (interval +0.034 to +0.073) and +0.040 for the full message (+0.023 to +0.058), both p < 0.001. Finding 20 had +0.030 step by step.
+- **What does not change**: memory is still ahead of graph search, the skills were written from the history tasks and are a best case, and Claude agents passed 23 of 36 tasks with graph search against 22 with tool-level search (finding 27).
+- **Limits**: the graph and memory runs were not rerun. The memory runs sit on top of the old tool-level search, so their scores may be slightly high. The graph ranks by similarity scores, which should rarely tie, but this was not checked. Every needed tool in the top 10 stays near 0 without history (0.016 against 0.008). The graph runs hold 5,011 tools and the fixed run 5,019.
+
+**So what**: server context is a real search gain, larger than first reported, and needs no history. It has not been shown to help an agent finish more tasks. Most of the gain still comes from knowing which tools were used for which job.
+
+**Evidence** (git-ignored): `run-pr1f-minilm-on.json` against `run-cold-1-bare.json`, `run-graph-no-skills.json`, `run-graph.json` and `run-tool-level-memory.json`, scored with `scripts/graph/atlas_score.py`.
