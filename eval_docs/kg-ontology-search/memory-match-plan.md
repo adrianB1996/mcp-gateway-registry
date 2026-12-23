@@ -80,7 +80,8 @@ If the rule is adopted, the change is a few lines in the registry's memory code 
 
 - **Messy past work**: one tool swapped for a similar wrong one in a fifth of the past jobs. This matters more for the new rule, because it leans on fewer past jobs. If it no longer beats the live rule here, that is stated next to the result.
 - **Context used**: the average number of tools shown, and the size of each reply. Memory's tools are names only, so they are small.
-- Every method against tool search, and time per search.
+- **Personal memory**, on MCP-Atlas only: past work and test tasks are split over 10 made-up people, as in finding 21, and each task recalls only its own person's past work. ToolRet has no people to split. Added 2026-12-23 before the run, at the user's go-ahead.
+- Every method against search alone.
 
 ## Limits
 
