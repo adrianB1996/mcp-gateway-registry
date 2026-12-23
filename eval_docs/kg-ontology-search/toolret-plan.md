@@ -102,3 +102,52 @@ Every setup returns exactly 10 tools, so a tool the graph adds takes a place fro
 - **Step 2: passed.** Perfect use of the links adds 12.4 full sets per 100 multi-tool practice questions, over the 10 required.
 
 No held-out question has been searched. Going on would mean narrowing the test to the three collections with training questions, which is for the user to decide. Details: finding 43.
+
+## Final test, fixed 2026-12-23 before any final question is searched
+
+The user chose to go on with the full version. **This is a change made after seeing the coverage**: the test now covers only `toolbench`, `apigen` and `toolACE`, the collections that have past questions. Where this section differs from the text above, this section counts.
+
+**Questions**: 1,273 final questions that need two or more tools, and 1,232 that need one. The practice questions (294 and 301) are used only to choose settings.
+
+**Past work**: a job is a set of two or more tools that at least three past questions used together. There are 15,261. They are put in a fixed random order (seed 20261223) and the first 5,000 are the team's past work. The first 1,500 are the smaller level. Every method learns only from those jobs and the past questions behind them. On practice questions, 30% have two of their tools in one of the 5,000 jobs, and 10% in one of the 1,500.
+
+**Skills**: `scripts/graph/past_skills.py` writes one skill per job with `gemma4:12b`. A second pass sees only the finished skill text and lists the tools it names, its inputs and its outputs. The graph is built from that second pass alone. A tool name shared by several tools goes to the one closest in meaning to the skill.
+
+| Method | How its tools are chosen |
+|---|---|
+| Improved tool search | PR 2228's ranking code, unchanged |
+| Request splitting | `gemma4:12b` splits the request, each part is searched, and the results are taken in turn. Multi-tool questions only |
+| Memory | The registry's own `worked_before` scoring, over all past questions, without the 500-record cap |
+| Skills list | The skills closest in meaning, in order, each giving its tools |
+| Used-together counts | The first search results are kept, and the tools most often used with them come next. No model |
+| Skills graph | A graph walk (personalized PageRank, constants as before) from the top 5 search results and top 5 skills. Links: skill to tool, tool to next tool, and skill to skill when one's output is another's input and 10 or fewer skills share that label |
+| Memory, then each of the last three | Memory's tools first, then the other method's list |
+
+**Settings**: each learning method may fill 3, 5 or 8 of the 10 places, and needs a minimum match of 0.3 to 0.7 in steps of 0.1 (for counts: used together at least 1, 2, 3, 5 or 10 times). Each method's pair is chosen on all practice questions by the share with every needed tool in the top 10. The final questions are then scored once. Memory is also reported at the registry's live settings (8 places, 0.3).
+
+**Main measure**: the share of the 1,273 multi-tool final questions with every needed tool in the top 10, at 5,000 jobs.
+
+**Planned comparisons**, with Holm correction over all seven:
+
+1. Skills graph against the skills list.
+2. Skills graph against used-together counts.
+3. Memory against the skills list.
+4. Memory with counts against memory.
+5. Memory with the skills list against memory.
+6. Memory with the graph against memory with the skills list.
+7. Memory with the graph against memory with counts.
+
+**Clear win**: as above, with a gain of at least 3 points. **Practical tie**: the whole 95% interval lies within 3 points either way. Anything else is not settled.
+
+**Also reported, with no claim**: every method against improved tool search; one-tool questions; questions the past work covers and does not cover; repeated and new jobs; 1,500 jobs; messy past work (one tool swapped for its nearest neighbour in 20% of past questions and 20% of skills); time per search.
+
+## MCP-Atlas check
+
+The same code and the settings chosen on ToolRet, with no tuning. Past work is the 250 history tasks, with skills written by the same script and none by hand. The test is the 250 test tasks on the 5,011-tool registry, searched with the whole request. The measure is the share of needed tools in the top 10, since full sets are rare there. The same seven comparisons are made, with a clear win at 3 points or more. These tasks have been used for earlier tests, so this is a check on a second benchmark and not a fresh test.
+
+## What will count as conclusive
+
+- **For the graph**: it clearly beats both the skills list and the counts, alone or behind memory, on ToolRet, and the difference points the same way on MCP-Atlas. An agent test follows, with its own plan.
+- **Against the graph**: it is a practical tie with, or clearly worse than, the better of the two simpler methods on ToolRet, and does not clearly win on MCP-Atlas. The graph is then dropped for finding tools.
+- **For a simpler method**: it clearly beats memory alone when added to it on ToolRet, and the difference points the same way on MCP-Atlas. An agent test follows if it changes what the registry would ship.
+- **Otherwise**: reported as not settled, with what would settle it.
