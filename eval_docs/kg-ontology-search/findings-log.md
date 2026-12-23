@@ -935,3 +935,34 @@ The user supplied a research summary. Four of its papers were checked against ar
 **How it fits our results**: we found the same. Per-tool actions hurt (findings 8 to 12), links drafted from descriptions added nothing (finding 20), and past use gave most of the gain (findings 11 and 28).
 
 **What changes**: [toolret-plan.md](toolret-plan.md) now has a ceiling check before anything is built, a split-request setup, the same 10 places for every setup, and a graph that only adds to what search found.
+
+## 43. ToolRet's past questions cover too little of the whole test, but where they exist, links from past use could help a lot (2026-12-23, steps 1 and 2 of the plan, practice questions only)
+
+**Question**: can ToolRet's training questions teach memory, skills or a graph enough to test them, and what is the most a graph could add? The rules were fixed in [toolret-plan.md](toolret-plan.md) before the download. Scripts: `scripts/graph/toolret_data.py` and `toolret_ceiling.py`. No skill was written and no held-out question was searched.
+
+**Data**: 44,453 tools (994 without a description, 2 without a name), 7,961 test questions, of which 3,559 need two or more tools. Of 203,897 different training questions, 201,999 were kept after removing repeats of the test. Every tool they name is in the test's tool list.
+
+**Step 1, coverage: the stopping rule is met.** 28.6% of the multi-tool questions have two of their tools used together in training, below the one third required. Training questions come from only 3 of the 35 collections. Those three cover 65% of their own multi-tool questions (1,017 of 1,567), and the other 32 cover none.
+
+**Step 2, the graph's best case: passed.** Multi-tool practice questions with every needed tool in the top 10:
+
+| | All collections (700) | The three with training questions (294, not planned) |
+|---|---|---|
+| Improved tool search | 11.3% | 15.6% |
+| Last 5 places given to tools used together with the first 5 | 15.0% | 25.9% |
+| Perfect use of the links | 23.7% | 45.2% |
+
+- Perfect use adds 12.4 full sets per 100 questions, above the 10 required.
+- Only 11.6% of the links join tools that are already near neighbours by meaning. In Kolluru's graph it was 98.6% by a similar measure (finding 42). Links from past use carry something search does not have.
+- Of the tools search missed, 9.7% are linked to one it found, or 29.2% in the three collections.
+- The middle row needs no skills, no model and no extraction. It only counts which tools were used together.
+
+**A check on the baseline**: 11.3% looked low next to the 30.3% a published study reports for plain search. Searching by meaning alone gives 11.4%, so the keyword step is not the cause, and it does not help here either. Adding ToolRet's written hint lifts one-tool questions from 42.0% to 58.7%, close to the study's 58% to 67%, but multi-tool questions only to 14.6%. The study may have used the hints, which was not confirmed. It also used larger embedding models.
+
+**Limits**
+
+- Training and test questions come from the same generators, which often drew on the same groups of tools. Real past work would cover less, so these gains are a best case.
+- The baseline is weak here, which leaves more room for any method that learns.
+- Practice questions only, with no significance test.
+
+**What it means**: by the plan, the test on all of ToolRet stops at step 1. Narrowing it to the three collections would be a change made after seeing the coverage, so it needs the user's decision and has to be recorded as one.

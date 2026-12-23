@@ -95,3 +95,10 @@ Every setup returns exactly 10 tools, so a tool the graph adds takes a place fro
 - Training and test questions come from the same source collections, so skills and memory both learn which of several similar tools ToolRet counts as right. That helps every setup that uses them, so their lead over tool search alone will look larger than in practice. The planned comparisons are less affected, since every side learns from the same questions.
 - ToolRet marks only its listed tools as right, although similar tools might also do the job.
 - The dataset pages state no licence. Its data, and the skills written from it, stay in the git-ignored scratchpad, and only question ids and totals are committed.
+
+## Result of steps 1 and 2, 2026-12-23
+
+- **Step 1: stopped.** Coverage is 28.6% of multi-tool questions, under the one third required.
+- **Step 2: passed.** Perfect use of the links adds 12.4 full sets per 100 multi-tool practice questions, over the 10 required.
+
+No held-out question has been searched. Going on would mean narrowing the test to the three collections with training questions, which is for the user to decide. Details: finding 43.
