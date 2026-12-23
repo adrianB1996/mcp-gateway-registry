@@ -727,3 +727,37 @@ What the question needs: jobs that repeat, so past work can help; tools and rule
 - It has no ready-made skills. They would have to be written from its company rules.
 - The code is CC BY-NC 4.0 and the data CC BY-NC-ND 4.0: non-commercial use, and no sharing of altered data. The README also bars using the data to train AI models. The scripts we write around it would need checking before they are published.
 - Sonnet 5.5 may already be close to full marks. A small pilot has to check that first.
+
+## 36. Continual Orchestration Bench is mostly fair, but only about half its jobs leave room to improve (2026-12-23, no agent runs)
+
+The benchmark was downloaded at commit `2e1c5a39` and built in Docker, with no network when it runs. Its own checks pass: all 128 tasks accepted, 147 unit tests passed, and the task data matches the code that generates it. For each of the 8 jobs, the request, rules and checks of one task under each rule version were read. The authors' 512 published Claude Sonnet 5 runs were then used to see why runs fail. In those runs the agent was given every tool.
+
+| Job | Passed with no memory, of 16 | Why the others failed |
+|---|---|---|
+| Stale invoice cleanup | 1 | All 15 never opened the current policy email |
+| Survey follow-up | 8 | 6 of 8 skipped only a survey row that has a duplicate marked as done |
+| Annual review | 11 | All 5 searched Confluence, got made-up pages and gave up |
+| Churn risk | 11 | 2 of 5 had the right counts in different wording |
+| Data erasure requests | 13 | All 3 had the right counts in different wording |
+| Refunds | 15 | Not looked into |
+| Calendar conflicts | 16 | |
+| Event sign-ups | 16 | |
+
+**What is fair:** in the tasks read, almost every check follows from the request or a written rule. Amounts such as `$4,800` and `4800` count as the same.
+
+**Three faults:**
+
+- **Wording.** Some summary checks need a label directly followed by its number. "Purged (tickets cleaned): 3" fails where "Purged: 3" passes. This alone failed 8 of the 512 runs, 5 of them among the 37 failures with no memory.
+- **A broken search tool.** The simulated Confluence search returns a placeholder page built from whatever was searched for, and says it found something.
+- **An unwritten rule.** In the survey job, no rule found says what to do when a row's duplicate is already marked as done. The ticket itself shows that nothing was done, so a careful agent can work it out.
+
+**What it says about the graph question:** in the invoice job, across all four published memory methods, runs that read the current policy email passed 17 of 21, and runs that did not passed 0 of 43. Knowing where the rule lives decided the result. That is what a skill, past work or a graph could supply. It does not show that a graph would supply it better than a list.
+
+**Limits:**
+
+- Only one task per job and rule version was read in full. The rest are generated from the same code.
+- The causes come from the published runs of an older model that was given every tool. Sonnet 5.5 behind registry search may fail in other places.
+- Three or four jobs hold most of the room to improve. That is too few to say anything about business work in general.
+- The wording count uses our own looser matching rule: text in brackets and bold marks are ignored.
+
+The pilot is planned in [cob-plan.md](cob-plan.md).
