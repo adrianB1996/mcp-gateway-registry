@@ -143,7 +143,9 @@ The user chose to go on with the full version. **This is a change made after see
 
 ## MCP-Atlas check
 
-The same code and the settings chosen on ToolRet, with no tuning. Past work is the 250 history tasks, with skills written by the same script and none by hand. The test is the 250 test tasks on the 5,011-tool registry, searched with the whole request. The measure is the share of needed tools in the top 10, since full sets are rare there. The same seven comparisons are made, with a clear win at 3 points or more. These tasks have been used for earlier tests, so this is a check on a second benchmark and not a fresh test.
+The same code and the settings chosen on ToolRet, with no tuning. Past work is the 250 history tasks, with skills written by the same script and none by hand. The test is the 250 test tasks on the benchmark's own 220 tools, with no filler or look-alike tools added, searched with the whole request. The measure is the share of needed tools in the top 10, since full sets are rare there. The same seven comparisons are made, with a clear win at 3 points or more. These tasks have been used for earlier tests, so this is a check on a second benchmark and not a fresh test.
+
+Corrected 2026-12-23, before anything was scored: this check was first written for the 5,011-tool registry, of which 4,791 tools are filler or look-alikes from outside the benchmark. The user had asked for benchmark tools only. The figures here therefore cannot be compared with earlier MCP-Atlas findings, which used the larger registry.
 
 ## What will count as conclusive
 
