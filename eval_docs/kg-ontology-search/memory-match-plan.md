@@ -4,7 +4,7 @@
 
 ## Question
 
-Memory was the best way to use past work on ToolRet, but no fixed cut-off suited both benchmarks. A loose one is best on MCP-Atlas and harms new jobs and one-tool questions on ToolRet. A strict one does the reverse. Can one rule, with one setting, do well on both? And does splitting the request help on the jobs memory has not seen?
+Memory was the best way to use past work on ToolRet, but no fixed cut-off suited both benchmarks. A loose one is best on MCP-Atlas, and a strict one is best on ToolRet when memory and search share 10 places. Can one rule, with one setting, do well on both? And does splitting the request help on the jobs memory has not seen?
 
 ## What the agent sees
 
@@ -69,7 +69,7 @@ A clear win or loss means the 95% bootstrap interval excludes zero, the sign-fli
 
 ## What each result means
 
-- **Adopt the new rule** if it clearly beats the live rule in at least one ToolRet group and on MCP-Atlas, has no clear loss to it anywhere, and shows on average no more than 1 extra tool in any group.
+- **Adopt the new rule** if it clearly beats the live rule in at least one ToolRet group and on MCP-Atlas, and has no clear loss to it anywhere. The gain must also not come only from a longer list: with its list cut, question by question, to the number of tools the live rule showed, the new rule must still score at least as well as the live rule in the groups it won.
 - **If it wins on ToolRet only**, it is a reasonable default for large registries, and the live rule stays for small ones. That would be reported as not settled, because two benchmarks cannot show where the line is.
 - **Add request splitting** if it clearly wins on ToolRet's new jobs and has no clear loss in the other three groups.
 - **Otherwise** the live rule stays, and the write-up says so.
