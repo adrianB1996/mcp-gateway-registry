@@ -1077,7 +1077,7 @@ The user supplied a research summary. Four of its papers were checked against ar
 
 - **Mistakes in a fifth of the past work** change little: the new rule still leads by 40.0 points on repeated ToolRet jobs and 9.7 on MCP-Atlas.
 - **Personal memory on MCP-Atlas**, 10 made-up people: 31.5% with the live rule and 45.7% with the new one. At equal length they tie (31.4%).
-- **Context**: memory adds about 40 to 110 tokens to a reply of 330 to 550, since it lists names only.
+- **Context**: either rule adds about 40 to 100 tokens to a reply of 330 to 550, since it lists names only.
 - **Memory by either rule clearly beats search alone in all four groups.** The live settings do not harm search in the live layout, which confirms the correction to finding 44.
 
 **Limits**
