@@ -844,3 +844,29 @@ The pilot is planned in [cob-plan.md](cob-plan.md).
 - A note, skill or graph that names the spreadsheet would probably fix the other four too. That would show it gets round one badly laid out reply, which is not the question.
 - Recommendation: drop this benchmark for the graph question.
 - Not tested: agents connected through MCP, which would get whole replies without a command line.
+
+## 39. Context2Agent Bench is the closest match to the graph question found so far, and its published runs already compare a graph with plainer forms (2026-12-23, reading only, nothing downloaded or run)
+
+After findings 37 and 38 the user asked for something other than Continual Orchestration Bench. Most of this comes from papers and project pages read by a helper agent, partly as summaries. File sizes, licences and dates were read directly from the hosting sites.
+
+| Benchmark | What it tests | Scoring | Main problem |
+|---|---|---|---|
+| [Context2Agent Bench](https://github.com/c2a-bench/c2a-bench) (MIT) | 668 support tickets that depend on hidden company rules, which change over six stages | Exact end-state and action checks | Needs a simulated customer, and its default models are paid. One support system, so it does not test finding tools |
+| [PAST-Bench](https://github.com/Gen-Verse/PAST-Bench) (Apache 2.0) | Whether saved facts and procedures help later: 26 task families, 204 episodes | Audit data for action tasks, an AI judge for open-ended ones | A personal agent's own memory, no graph setup. The prompt points to the skill library or history |
+| [Agent-Diff](https://github.com/agent-diff-bench/agent-diff) (MIT) | 224 tasks over 4 real service interfaces | Exact state differences | No company rules and no past work |
+| [STATE-Bench](https://github.com/microsoft/STATE-Bench) (MIT) | 450 tasks, with past runs supplied | State checks, plus an AI judge for a separate experience score | Official runs need a fixed GPT-5.4 customer and judge |
+| [AFTER](https://huggingface.co/datasets/DavydenkoGr/AFTER), SkillsBench, SkillFlow | Skills | Test scripts | Files and code, not business tools |
+
+**What the Context2Agent paper reports** ([arXiv 2611.40555](https://arxiv.org/html/2611.40555v1)): six AI models each built a support agent for the same airline in six designs, 1,866 graded tickets for each design.
+
+- The graph design, linked wiki pages explored by shell commands, and written workflows finished within one percentage point of each other, at the top.
+- Search over the raw documents came 13 points behind.
+- When rules changed, designs using raw documents lost 11 to 13 points, and those with rules worked into a graph, wiki or workflow about 3 to 7.
+- So organising company rules helped a good deal, and storing them as a graph did not beat linked pages or workflows overall.
+- The paper gives no table for the designs. Each combination was run once.
+
+**What it leaves open**: whether the graph wins on some kinds of ticket, such as those needing several rules or recently changed ones, and how certain the tie is. The published runs hold pass or fail for each ticket and design, so this can be worked out without running an agent.
+
+**Limits**: its graph links company rules. The graph the user has in mind also links goals, skills, tools and past work, which this does not test.
+
+**Recommended first step, not yet decided**: download the published results (about 267 MB) and the tickets (about 55 MB), then compare the designs ticket by ticket, with the questions and the test fixed before looking at the results. Agent runs come later, and only if that shows a place where a graph helps.
