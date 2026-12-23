@@ -922,3 +922,16 @@ The two leads over the wiki with a search index come from crashes. Gemini's agen
 - **The score rewards the method, not only the result.** 58 of the 60 follow-ups have their score capped, usually at 0.25, when the agent does not use its own saved store in the expected way. An AI judge, which needs a paid key as shipped, gives part of the score.
 
 **What it means**: not used. It asks whether an agent saves and reuses its own lessons, which is a different question. The public benchmarks checked so far either have no past work, or make it too easy to find for links to matter.
+
+## 42. Published studies agree that graphs rarely improve finding tools; learning from past use and splitting the request do better (2026-12-23, reading only)
+
+The user supplied a research summary. Four of its papers were checked against arXiv: the abstracts, and the full text of the second. The others were not checked. All are preprints.
+
+- **[Kolluru 2026](https://arxiv.org/abs/2608.06196), 690 skills.** Swapping some search results for graph neighbours, at the same length, found the right skill 11.2 points less often. The graph's candidate links came from the same similarity search, so 98.6% joined skills that search already returned together, and 73% of the misses could not be reached through it.
+- **[Zhang 2026](https://arxiv.org/abs/2610.41905), including all of ToolRet.** A graph built from tool definitions was the worst method on ToolRet's multi-tool questions: 17.8% of full sets in the top 10, against 30.3% for plain search. Search trained on past questions was best there (37.7%). On 257 MCP tools, that trained search found 58% of full sets in the top 16, the graph 24%, and splitting the request at most 36%.
+- **[Graph-of-Skills 2026](https://arxiv.org/abs/2604.05333).** Reports gains from working back from a skill to its prerequisites. Following links forwards was worse than having no graph.
+- **[ToolDerive 2026](https://arxiv.org/abs/2612.22756).** Agents shown the missing prerequisites chose one at most 20% of the time, and 77% when told to.
+
+**How it fits our results**: we found the same. Per-tool actions hurt (findings 8 to 12), links drafted from descriptions added nothing (finding 20), and past use gave most of the gain (findings 11 and 28).
+
+**What changes**: [toolret-plan.md](toolret-plan.md) now has a ceiling check before anything is built, a split-request setup, the same 10 places for every setup, and a graph that only adds to what search found.
