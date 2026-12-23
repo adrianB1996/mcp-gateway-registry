@@ -803,3 +803,44 @@ The pilot is planned in [cob-plan.md](cob-plan.md).
 - The broken Confluence search was called in 6 runs. No failure came from it: the calendar agents recognised its pages as placeholders.
 
 **What this means**: building skills and a graph on these numbers would measure how well they make up for cut replies, not how well they help an agent finish a job. The setup should be fixed and the pilot repeated first.
+
+## 38. Pilot repeated with whole replies saved: 10 of 16, and most failures are still a buried record, not missing knowledge (2026-12-23, 16 agent runs)
+
+**Question**: finding 37 blamed cut replies. If every reply is saved whole and its full length shown, do the failures go away? Plan, fixed before the runs: [cob-plan.md](cob-plan.md).
+
+| | Result |
+|---|---|
+| Passed, benchmark's own score | 10 of 16 |
+| Passed, second score | 10 of 16 |
+| Failed jobs | calendar conflicts 2 of 2, stale invoices 2 of 2, annual review 1 of 2, survey follow-up 1 of 2 |
+| Median time | 58 seconds |
+| Median searches | 14.5 |
+| Median tool calls | 33 |
+| Turns that used tools | 8 to 30, none over the limit of 50 |
+
+**The gate is met on its numbers**: 6 failures in 4 jobs. **The four-setup test still does not start**, by the rule set before the runs, because most failures come from the same place as before.
+
+| Task | Cause |
+|---|---|
+| `calendar_conflict_resolution:7` and `:15`, `annual_review_initiation:7`, `stale_invoice_cleanup:7` | The file listing was sent with the needed spreadsheet in it, and the agent never saw that part |
+| `stale_invoice_cleanup:15` | Never listed the files, so never found the list of account owners |
+| `csat_followup:15` | The unwritten rule about a duplicate survey row, a fault in the benchmark (finding 36) |
+
+**Why the note did not help**
+- The benchmark's file search starts its reply with nine made-up files, about 3,400 characters. The one real file comes after them, as extra fields on the same record.
+- The agents saw the note with the full length and still kept the first 1,500 to 3,000 characters. What they saw looked like placeholder data.
+- One calendar agent did open the saved file. It listed the nine made-up files and still missed the real one.
+- So the cause is this reply's layout together with the habit of cutting. Finding 37 put it mostly on our setup, which was only part of it.
+
+**Results move between rounds**: the erasure task that failed before now passes, and two tasks that passed before now fail. With one run per task, single results are not reliable. The calendar and invoice jobs failed all four times across the two rounds.
+
+**Checks on the runs**
+- All 16 transcripts were read by script: right model, one agent per run, only the test's own command, no web, no benchmark files. No run got round the test.
+- Two runs left a work file in the shared folder. No other run used them.
+- No search came back empty and no service error was logged.
+
+**What this means**
+- Of the 6 failures, only `stale_invoice_cleanup:15` looks like missing know-how: not knowing where the company keeps something.
+- A note, skill or graph that names the spreadsheet would probably fix the other four too. That would show it gets round one badly laid out reply, which is not the question.
+- Recommendation: drop this benchmark for the graph question.
+- Not tested: agents connected through MCP, which would get whole replies without a command line.

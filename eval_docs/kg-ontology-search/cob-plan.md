@@ -48,6 +48,10 @@ The user approved this on 2026-12-23, after seeing the result above.
 - **Also reported**: for each failure, whether the record the agent needed was sent, and whether the agent saw it.
 - **If the gate is met again** but the failures still come from cut replies, the four-setup test does not start on it. If the gate is not met, this benchmark is dropped for the graph question.
 
+## Result of the repeat, 2026-12-23
+
+10 of 16 passed on both scores. The 6 failures are in 4 jobs, so the gate is met on its numbers. In 4 of the 6 the agent was sent the record and did not see it, so under the rule above the four-setup test does not start. Details: finding 38. Recommended, not yet decided: drop this benchmark for the graph question.
+
 ## If the gate is met
 
 A separate plan will be written and committed before any further run. It will compare the four setups in [context-graph-plan.md](context-graph-plan.md): tool search; with skills; with past work as a separate list; and the same information connected in a graph. Past work will come from the first rule version, so the later tasks also show whether old experience misleads the agent.
