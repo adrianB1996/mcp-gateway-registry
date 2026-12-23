@@ -60,6 +60,11 @@ IMAGE: str = "cob-eval:2e1c5a39"
 SETUP: str = "search"
 # Only stops a runaway agent. The benchmark's limit is 50 turns, counted from the transcripts.
 MAX_STEPS: int = 400
+# The "How to work" rules are adapted from two sources, with the commands and the turn budget
+# changed: Continual Orchestration Bench (Copyright Amazon.com, Inc.
+# or its affiliates), CC BY-NC 4.0, non-commercial use only,
+# https://github.com/amazon-science/continual_orchestration_bench, and AutomationBench
+# (Copyright (c) 2026 Zapier, Inc.), MIT licence.
 INSTRUCTIONS: str = """You are a workflow automation agent. You work only through these commands, run with Bash:
 
     {cli} search "what you are looking for"
