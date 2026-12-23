@@ -161,3 +161,21 @@ Corrected 2026-12-23, before anything was scored: this check was first written f
 - **Against the graph**: it is a practical tie with, or clearly worse than, the better of the two simpler methods on ToolRet, and does not clearly win on MCP-Atlas. The graph is then dropped for finding tools.
 - **For a simpler method**: it clearly beats memory alone when added to it on ToolRet, and the difference points the same way on MCP-Atlas. An agent test follows if it changes what the registry would ship.
 - **Otherwise**: reported as not settled, with what would settle it.
+
+## Skills, links and settings, recorded 2026-12-23 before any final question is searched
+
+- **Skills**: 4,949 of the 5,000 jobs got one, and 207 of the 218 MCP-Atlas jobs. The rest got none, because the model left out a tool in all three attempts.
+- **Links**: 98.8% of 12,138 skill-to-tool links are right, over the 90% required.
+- **Settings** chosen on the 595 practice questions, where improved tool search alone finds every needed tool for 44.7%:
+
+| Method | Minimum match | Places | Practice, every needed tool in the top 10 |
+|---|---|---|---|
+| Memory | 0.6 | 8 | 50.8% |
+| Skills list | 0.4 | 3 | 49.4% |
+| Used-together counts | 3 times | 5 | 45.9% |
+| Skills graph | 0.4 | 3 | 48.9% |
+| Memory, then skills list | as above | 5 and 3 | 51.3% |
+| Memory, then used-together counts | as above | 5 and 3 | 49.9% |
+| Memory, then skills graph | as above | 3 and 3 | 51.1% |
+
+These are the scores the settings were picked on, for one-tool and multi-tool questions together, so they say nothing yet about which method is best.
