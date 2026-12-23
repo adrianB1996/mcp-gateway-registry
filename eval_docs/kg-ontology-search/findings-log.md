@@ -966,3 +966,75 @@ The user supplied a research summary. Four of its papers were checked against ar
 - Practice questions only, with no significance test.
 
 **What it means**: by the plan, the test on all of ToolRet stops at step 1. Narrowing it to the three collections would be a change made after seeing the coverage, so it needs the user's decision and has to be recorded as one.
+
+## 44. A skills graph finds tools no better than a list of the same skills; memory does best, but only with settings that suit the registry (2026-12-23, final ToolRet test and MCP-Atlas check)
+
+**Question**: what is the best way to use past work when finding tools: memory, a skills list, used-together counts, or a graph? The design, settings and conclusion rules were committed in [toolret-plan.md](toolret-plan.md) before any final question was searched.
+
+**ToolRet**: 1,273 final questions needing two or more tools, 1,232 needing one, 44,451 tools, past work from 5,000 jobs. Questions with every needed tool in the top 10:
+
+| Method | Two or more tools | New jobs only (1,040) | One tool |
+|---|---|---|---|
+| Improved tool search | 19.2% | 17.8% | 67.6% |
+| Memory | **29.8%** | 20.0% | 68.8% |
+| Skills list | 25.0% | 17.2% | 65.0% |
+| Used-together counts | 22.2% | 16.1% | 65.0% |
+| Skills graph | 24.0% | 17.2% | 64.9% |
+| Memory, then skills list | 29.1% | 18.6% | 66.3% |
+| Memory, then used-together counts | 29.0% | 18.5% | 67.0% |
+| Memory, then skills graph | 28.0% | 18.0% | 66.2% |
+| Memory at the registry's live settings | 23.2% | 14.9% | 59.1% |
+| Request splitting | 22.6% | **23.0%** | not run |
+
+**MCP-Atlas**: 250 test tasks on the benchmark's own 220 tools, same settings. Share of needed tools in the top 10: improved tool search 26.8%, memory 31.2%, skills list 39.8%, counts 31.8%, graph 41.2%, memory then skills list 41.0%, memory then counts 35.1%, memory then graph 42.7%, memory at live settings 59.0%, request splitting 29.8%.
+
+**The seven planned comparisons** (points, 95% interval, verdict by the plan's rules):
+
+| Comparison | ToolRet | MCP-Atlas |
+|---|---|---|
+| Graph against skills list | -0.9 (-1.9 to 0.0), practical tie | +1.4 (-0.6 to +3.4), not settled |
+| Graph against counts | +1.9 (+0.3 to +3.5), not settled | +9.5 (+6.0 to +13.1), clear win |
+| Memory against skills list | +4.8 (+3.1 to +6.4), clear win | -8.6 (-11.6 to -5.6), clear loss |
+| Memory then counts, against memory | -0.8 (-1.8 to +0.2), practical tie | +3.9 (+2.0 to +5.9), clear win |
+| Memory then skills list, against memory | -0.7 (-2.0 to +0.5), practical tie | +9.8 (+7.5 to +12.2), clear win |
+| Memory then graph, against memory then skills list | -1.1 (-2.0 to -0.3), practical tie | +1.7 (-0.2 to +3.6), not settled |
+| Memory then graph, against memory then counts | -1.0 (-2.2 to +0.2), practical tie | +7.6 (+4.5 to +10.7), clear win |
+
+**The graph: conclusive, against.** On ToolRet it ties with the skills list, which is the better of the two simpler methods, and it does not clearly beat that list on MCP-Atlas. That meets the plan's rule for dropping it for finding tools. Bad links are not the reason: 98.8% were right on ToolRet and 94.8% on MCP-Atlas. It is also the slowest, at 79 ms a search against 0.5 ms for the list, though the walk is unoptimised Python.
+
+**Adding a simpler method to memory: no gain on ToolRet**, so by the plan no agent test follows.
+
+**Why memory won on one benchmark and lost on the other (exploration, not planned).** The settings came from ToolRet, where memory needs a match of 0.6. Few MCP-Atlas requests match that closely. `scripts/graph/atlas_past_explore.py` cuts the MCP-Atlas tasks into two halves and searches each with the settings that did best on the other. Every method that matches by meaning then chose 0.3, the loosest on offer:
+
+| Method, settings from the other half | Needed tools in the top 10 |
+|---|---|
+| Memory, then skills list | 64.4% |
+| Memory, then skills graph | 59.5% |
+| Memory | 59.2% |
+| Memory, then used-together counts | 57.1% |
+| Skills list | 56.6% |
+| Skills graph | 55.3% |
+| Used-together counts | 33.0% |
+
+- The graph still does not beat the list: -1.4 points alone (-3.8 to +1.0), and -4.9 behind memory (-6.8 to -3.1).
+- Memory against the skills list is not settled: +2.5 (-1.7 to +6.7). The planned clear loss came from the settings.
+- Adding the skills list to memory gains 5.2 points (+2.6 to +7.8). That fits earlier MCP-Atlas results, but ToolRet shows no such gain.
+
+**The settings matter more than the method.** The registry's live settings (match of 0.3, 8 of the 10 places) are the best for memory on MCP-Atlas. On ToolRet they are harmful: against tool search alone, one-tool questions fall 8.5 points (-10.7 to -6.4) and new jobs fall 2.9 (-5.0 to -0.7). A strict match of 0.6 is safe on both, since memory never falls below tool search, but it gives up 27.8 points on MCP-Atlas. No fixed setting suits both.
+
+**Also seen, with no claim**
+
+- Most of memory's gain on ToolRet is on repeated jobs: 25.8% to 73.4%, over 233 questions. On new jobs it adds 2.2 points (+1.2 to +3.3).
+- Request splitting is the best method on new jobs, 5.2 points over tool search (+2.8 to +7.6). It was not combined with memory, and on MCP-Atlas it added 2.9 points (+0.3 to +5.5).
+- With 1,500 jobs memory reaches 22.4% and the graph 19.7%, so less past work does not favour the graph.
+- Mistakes in a fifth of the past work barely change memory (29.9%). The skills list falls to 24.0% and the graph to 22.7%.
+
+**Limits**
+
+- ToolRet's past and final questions come from the same generators, so repeats are more common than they may be in real use.
+- Memory learns from all 35,089 past questions, and each skill was written from at most five of them. That is how each would work in a registry, but it is not equal text.
+- Memory here has no 500-record limit. The live registry's memory does.
+- The MCP-Atlas tasks were used in earlier tests. The split-half figures are an exploration and need fresh tasks to confirm.
+- This measures finding tools, not finishing tasks. It says nothing about a graph used for company rules or for planning.
+
+**What it means**: drop the graph for finding tools. Keep memory on top of the improved tool search, and work next on how far to trust a match, for example giving memory more places only when the match is strong. Request splitting for new jobs is worth trying with it.

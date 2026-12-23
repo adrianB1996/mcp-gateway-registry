@@ -179,3 +179,11 @@ Corrected 2026-12-23, before anything was scored: this check was first written f
 | Memory, then skills graph | as above | 3 and 3 | 51.1% |
 
 These are the scores the settings were picked on, for one-tool and multi-tool questions together, so they say nothing yet about which method is best.
+
+## Result, 2026-12-23
+
+- **The graph is dropped for finding tools.** It ties with the skills list on ToolRet and does not clearly beat it on MCP-Atlas. It does clearly beat the used-together counts on MCP-Atlas. The rule is read against the better of the two simpler methods, which on both benchmarks is the skills list.
+- **No agent test.** Adding the skills list or the counts to memory is a practical tie with memory alone on ToolRet.
+- **Memory is the best single method on ToolRet**, but its settings do not carry over: a strict match suits ToolRet and a loose one suits MCP-Atlas.
+
+Details, and an unplanned look at the settings: finding 44.
