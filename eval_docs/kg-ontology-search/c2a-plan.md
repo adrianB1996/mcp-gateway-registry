@@ -42,3 +42,7 @@ In each group the graph design is compared with each of the other three organise
 
 - The designs also differ in how the agent reads the rules, so this is not a clean test of links alone.
 - One airline, one support system, one agent model. It does not test finding tools, or links to past work.
+
+## Result, 2026-12-23
+
+No clear win in any of the six comparisons, so the third rule applies: no graph database for company rules, and skills that name their tools and related skills are next to try. All six are "not settled", not ties. Details: finding 40.

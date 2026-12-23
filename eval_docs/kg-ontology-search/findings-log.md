@@ -862,7 +862,7 @@ After findings 37 and 38 the user asked for something other than Continual Orche
 - The graph design, linked wiki pages explored by shell commands, and written workflows finished within one percentage point of each other, at the top.
 - Search over the raw documents came 13 points behind.
 - When rules changed, designs using raw documents lost 11 to 13 points, and those with rules worked into a graph, wiki or workflow about 3 to 7.
-- So organising company rules helped a good deal, and storing them as a graph did not beat linked pages or workflows overall.
+- So organised rules came out ahead of raw documents behind a search index, and a graph did not beat linked pages or workflows overall. Finding 40 shows the gain from organising is much smaller when the agent can open the raw documents itself.
 - The paper gives no table for the designs. Each combination was run once.
 
 **What it leaves open**: whether the graph wins on some kinds of ticket, such as those needing several rules or recently changed ones, and how certain the tie is. The published runs hold pass or fail for each ticket and design, so this can be worked out without running an agent.
@@ -870,3 +870,40 @@ After findings 37 and 38 the user asked for something other than Continual Orche
 **Limits**: its graph links company rules. The graph the user has in mind also links goals, skills, tools and past work, which this does not test.
 
 **Recommended first step, not yet decided**: download the published results (about 267 MB) and the tickets (about 55 MB), then compare the designs ticket by ticket, with the questions and the test fixed before looking at the results. Agent runs come later, and only if that shows a place where a graph helps.
+
+## 40. On the published Context2Agent runs, a graph of company rules does not clearly beat plainer designs, even on tickets with several rules or a changed rule (2026-12-23, no agents run)
+
+**Question**: does storing company rules as a graph help where links should matter most? The questions, groups and test were fixed in [c2a-plan.md](c2a-plan.md) before any result was downloaded. Script: `scripts/graph/c2a_compare.py`.
+
+**Data**: 36 published runs, 6 AI models that build a support agent times 6 designs, 311 graded rows each. Every published score was reproduced from the rows, and all rows match the tickets.
+
+**Planned test**: difference in points, graph minus the other design, each ticket counted once.
+
+| Tickets | Compared with | Graph | Other | Difference (95% interval) | Result |
+|---|---|---|---|---|---|
+| Several rules | Wiki, shell commands | 37.7% | 41.5% | -3.4 (-8.9 to +2.0) | Not settled |
+| Several rules | Written workflows | 37.7% | 37.9% | -2.0 (-8.5 to +4.3) | Not settled |
+| Several rules | Wiki, search index | 37.7% | 32.9% | +5.2 (+0.9 to +9.4) | Not settled |
+| Changed rule | Wiki, shell commands | 52.5% | 51.9% | +1.0 (-3.9 to +6.1) | Not settled |
+| Changed rule | Written workflows | 52.5% | 53.3% | -0.1 (-5.7 to +5.4) | Not settled |
+| Changed rule | Wiki, search index | 52.5% | 45.8% | +7.5 (+2.7 to +12.5) | Not settled: the same way for only 2 of 6 models |
+
+The two leads over the wiki with a search index come from crashes. Gemini's agent for that design never started in four of the six stages, which fails 229 of its 311 rows. Without those rows the graph is 3.5 and 3.8 points behind, also not clear. Counting the 4 rows lost to test equipment as failures changes none of the six.
+
+**Exploration, not planned in advance**
+
+- **The model that builds the agent matters more than the design.** The gap between the graph and the shell-command wiki runs from 11 points behind (Sonnet 5.5) to 31 ahead (Gemini). The graph is behind for 5 of the 6 models, and Gemini alone brings the average level.
+- **Organising the rules helped less than the paper's headline.** The headline 13-point gap is to raw documents behind a search index. Raw documents the agent could open with shell commands scored 53% against 56% for each of the three best designs, and none of those three is clearly ahead.
+- **Opening files beat a search index on raw documents** by 9 points (+6.2 to +11.8), for 5 of 6 models. On the wiki the same gap is 3.6 points once crashes are left out, and it depends on the model.
+
+**What it means for the registry**, by the rule fixed in the plan
+
+- There is no case here for a graph database of company rules.
+- The next thing to try is ordinary skills that name the tools and related skills they need.
+- A hint worth testing: let the agent open a whole skill or document, not only read search snippets.
+
+**Limits**
+
+- Each agent was built once, so differences between designs are mixed with luck in the build.
+- "Not settled" is not proof of a tie. A gain of up to about 6 points over the two best rivals is still possible.
+- One airline, one support system, one agent model. It says nothing about finding tools, or about links to past work, skills and goals, which is the wider graph the user has in mind.
