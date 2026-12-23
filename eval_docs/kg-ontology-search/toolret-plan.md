@@ -125,6 +125,14 @@ The user chose to go on with the full version. **This is a change made after see
 
 **Settings**: each learning method may fill 3, 5 or 8 of the 10 places, and needs a minimum match of 0.3 to 0.7 in steps of 0.1 (for counts: used together at least 1, 2, 3, 5 or 10 times). Each method's pair is chosen on all practice questions by the share with every needed tool in the top 10. The final questions are then scored once. Memory is also reported at the registry's live settings (8 places, 0.3).
 
+**Details settled before scoring**
+
+- Every method fills its places the same way: the first search results stay, then come the method's own tools that are not already there, then further search results. Memory at its live settings follows the registry instead: its 8 tools first, then the search results.
+- The counts and the graph walk both start from the top 5 search results. The skills list and the graph use the same 5 or more nearest skills, under the same minimum match, and the same tools read from the skill text. The graph walk starts from its 5 nearest skills at most.
+- Walk starting points are weighted by rank (1, 1/2, 1/3 and so on). Skill and tool are linked both ways, and the other two links run one way.
+- Where memory is combined with another method, each keeps the minimum match chosen for it alone. Only the places are chosen: 3 or 5 for memory with 3 or 5 for the other.
+- When two settings tie on the practice questions, the one with fewer places wins, then the one with the higher minimum.
+
 **Main measure**: the share of the 1,273 multi-tool final questions with every needed tool in the top 10, at 5,000 jobs.
 
 **Planned comparisons**, with Holm correction over all seven:
