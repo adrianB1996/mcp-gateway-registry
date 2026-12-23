@@ -1088,3 +1088,21 @@ The user supplied a research summary. Four of its papers were checked against ar
 - No 500-record limit was applied. The live registry has one.
 
 **What it means**: the new rule is better or level everywhere at the same limit of 8 tools, and never clearly worse at equal length. Whether to put it in the memory branch is a judgement for the user, since one condition was missed. Request splitting should be left to the agent, for requests with several parts.
+
+## 46. The new memory rule goes in with the lowest score kept at 0.3, because 0.2 brings wrong tools (2026-12-23, scored after finding 45)
+
+**What happened**: the user chose to add finding 45's rule. Before the code was committed, it was replayed on our own test company, with separate callers and use cases written by agents (finding 74 on `feat/brain-phase2-personal-memory`). The version tested in finding 45 lets a past job count from a score of 0.2. On goals the caller had never done, it added 2.41 wrong tools per task instead of 0.38, and failed the rule set for that check.
+
+**The version added** keeps the registry's lowest score of 0.3, and also asks for 70% of the best match. The questions of finding 45 were scored again with it. This is a second look at the same data, not a new test:
+
+| | ToolRet repeated | ToolRet new | ToolRet one tool | MCP-Atlas |
+|---|---|---|---|---|
+| Live rule | 40.9% | 16.6% | 66.8% | 55.3% |
+| New rule, lowest 0.2 (finding 45) | 81.4% | 18.3% | 67.5% | 65.3% |
+| New rule, lowest 0.3 (added) | 81.4% | 18.0% | 67.4% | 55.5% |
+
+- The gain on repeated ToolRet jobs stays at 40.5 points (+37.3 to +43.7). The other three groups are practical ties.
+- MCP-Atlas's 10-point gain is gone. It came from the lower minimum, as finding 45's equal-length check suggested.
+- On the test company, wrong tools on repeated goals fall from 0.88 to 0.72 per task and recall is level.
+
+**What it means**: ToolRet and MCP-Atlas count needed tools and do not count wrong ones, so they made a looser rule look free. Any later change to memory should also be checked on new goals for wrong tools.
