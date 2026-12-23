@@ -19,7 +19,8 @@ If an agent with only the registry's tool search already finishes these jobs, th
 
 - Published passing runs exist for 15 of the 16 pilot tasks. Replayed through the test service, all 15 pass, and a world left untouched fails. The 16th, `stale_invoice_cleanup:15`, has no published pass. The benchmark's own check covers it with a reference solution.
 - The second score below changes exactly the 8 published runs named in finding 36.
-- **The security scan switched off Gmail and Slack**, each for one tool: `gmail_send_email` (rated as data exfiltration) and `slack_send_channel_message` (rated as tool poisoning). Every job needs at least one of the two, so the pilot cannot start with them off. They stay off until the user decides.
+- **The security scan switched off Gmail and Slack**, each for one tool: `gmail_send_email` (rated as data exfiltration) and `slack_send_channel_message` (rated as tool poisoning). Every job needs at least one of the two, so the pilot cannot start with them off. They stayed off until the user decided.
+- **Security override, test database only**: on 2026-12-23 the user approved switching on these two services by hand. The scan itself stays on, and no code does this. It is acceptable here only because the services are simulated, the company is made up and the benchmark has no network. Do not copy it to a real registry without reviewing those tools.
 
 ## Scoring
 
