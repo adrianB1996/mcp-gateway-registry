@@ -1,6 +1,6 @@
 # Pilot plan: does tool search alone leave room to improve on Continual Orchestration Bench?
 
-*Written 2026-12-23, before any agent run. Why this benchmark: finding 35. Whether it is fair: finding 36.*
+*Written 2026-12-23 and amended the same day after the setup check, both before any agent run. Why this benchmark: finding 35. Whether it is fair: finding 36.*
 
 ## Question
 
@@ -10,10 +10,16 @@ If an agent with only the registry's tool search already finishes these jobs, th
 
 - **Tasks**: two for each of the 8 jobs, one under each rule version: the last task of each version (task numbers 7 and 15 within the job, counted from 0). They are left out of any later test.
 - **Agent**: a fresh Claude Sonnet 5.5 subagent for each run, one run per task. No API key.
-- **Tools**: the benchmark's 226 tools, found through the registry's tool-level search. Calls go to the benchmark in Docker, with no network and a fresh simulated company for each run.
+- **Tools**: the benchmark's 226 tools, found through the registry's tool-level search, and nothing else: no filler servers, and the registry's own helper tools are switched off. A search asks for 10 results and gets 6 tools back, the registry's normal behavior. Calls go to the benchmark in Docker, with no network and a fresh simulated company for each run.
 - **Brief**: how to search and call tools, plus the benchmark's own general instructions, unchanged in meaning. It says nothing about the jobs, where rules are kept, or the faults in finding 36.
-- **Limit**: 50 turns that use tools, as in the benchmark.
+- **Limit**: the agent is told it has about 50 turns that use tools, in the benchmark's own words. Turns are counted from the transcripts afterwards, since several calls can share a turn, and any run over 50 is reported. Searching uses turns too, which the benchmark's own runs did not need. The service stops a run only at 400 searches and calls.
 - **Broken Confluence search**: left as it is. A run that fails after relying on it is reported as such.
+
+## Setup check, done before any agent run
+
+- Published passing runs exist for 15 of the 16 pilot tasks. Replayed through the test service, all 15 pass, and a world left untouched fails. The 16th, `stale_invoice_cleanup:15`, has no published pass. The benchmark's own check covers it with a reference solution.
+- The second score below changes exactly the 8 published runs named in finding 36.
+- **The security scan switched off Gmail and Slack**, each for one tool: `gmail_send_email` (rated as data exfiltration) and `slack_send_channel_message` (rated as tool poisoning). Every job needs at least one of the two, so the pilot cannot start with them off. They stay off until the user decides.
 
 ## Scoring
 

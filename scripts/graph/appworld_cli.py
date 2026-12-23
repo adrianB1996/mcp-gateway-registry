@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The one command a subagent uses in the AppWorld test. See ``appworld_service.py``."""
+"""The one command a subagent uses in a test run."""
 
 import argparse
 import json
