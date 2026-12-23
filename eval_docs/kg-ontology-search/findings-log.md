@@ -761,3 +761,45 @@ The benchmark was downloaded at commit `2e1c5a39` and built in Docker, with no n
 - The wording count uses our own looser matching rule: text in brackets and bold marks are ignored.
 
 The pilot is planned in [cob-plan.md](cob-plan.md).
+
+## 37. Pilot: tool search alone passes 11 of 16, and all 5 failures come from agents cutting replies short (2026-12-23, 16 agent runs)
+
+**Question**: with only the registry's tool search, do enough of these jobs fail to leave something for skills, past work or a graph to add? Plan, tasks and gate: [cob-plan.md](cob-plan.md), committed before the runs.
+
+**Setup**: 16 tasks, two for each of 8 jobs, one fresh Claude Sonnet 5.5 agent each, 226 tools found through tool-level search.
+
+| | Result |
+|---|---|
+| Passed, benchmark's own score | 11 of 16 |
+| Passed, second score | 11 of 16 |
+| Failed jobs | calendar conflicts 2 of 2, stale invoices 2 of 2, data erasure 1 of 2 |
+| Median time | 50 seconds |
+| Median searches | 13 |
+| Median tool calls | 36 |
+| Turns that used tools | 6 to 27, none over the limit of 50 |
+
+**The gate is met on its numbers, with nothing to spare**: it needed at least 5 failures in at least 3 jobs, and there were exactly 5 in 3.
+
+**But the failures do not show missing knowledge.** Agents ran tools from a command line and often kept only the first 2,000 to 3,000 characters of a reply. In all 5 failed runs the service had sent the record the agent needed, and the agent cut it off:
+
+| Task | What was cut off | Result |
+|---|---|---|
+| `calendar_conflict_resolution:7` and `:15` | The file listing that names the rules spreadsheet, about 3,600 characters in | Never found the rule, changed nothing and said so |
+| `stale_invoice_cleanup:7` and `:15` | The same kind of listing, naming the spreadsheet of account owners | Everything right except the notices to owners |
+| `gdpr_scoped_authority:7` | The last ticket in the ticket list | One of the tickets not updated |
+
+- Both annual review runs called the same file listing, kept 4,000 characters, saw their spreadsheet and passed.
+- The benchmark's own runs give the agent whole replies. With them Sonnet 5 passed calendar conflicts 16 of 16 times.
+- An agent connected to the registry as an MCP client normally gets the whole reply too. So this is mostly an effect of our command-line setup.
+- The brief already told agents to save long replies to a file. That was not enough, because a cut reply does not show that anything is missing.
+- Not tested: whether the five would have passed with whole replies.
+
+**Search did its part**: no search came back empty, and the tool that lists the files was offered to every failed run that needed it.
+
+**Checks on the runs**
+- All 16 transcripts were read by script: right model, one agent per run, only the test's own command, no web, no benchmark files. No run got round the test.
+- Three runs left work files in the shared folder instead of their own. No other run used them.
+- Both invoice runs read the current policy email. Neither calendar run found its rule.
+- The broken Confluence search was called in 6 runs. No failure came from it: the calendar agents recognised its pages as placeholders.
+
+**What this means**: building skills and a graph on these numbers would measure how well they make up for cut replies, not how well they help an agent finish a job. The setup should be fixed and the pilot repeated first.

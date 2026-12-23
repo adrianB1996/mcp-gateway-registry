@@ -34,6 +34,12 @@ Go on only if, on the second score, at least 5 of 16 runs fail, in at least 3 di
 
 At the rate Sonnet 5 failed in the published runs, about 4 of 16 would fail, so the gate may well not be met. In that case this benchmark is dropped for the graph question too.
 
+## Result, 2026-12-23
+
+11 of 16 passed on both scores. The 5 failures are in 3 jobs, so the gate is met on its numbers. All 5 come from agents cutting long replies short, which is mostly an effect of the command-line setup, so the four-setup test does not start on this result. Details: finding 37.
+
+**Proposed, not yet decided or run**: change the test command so every reply starts with its full length and the file holding all of it. Say nothing about the jobs. Then repeat all 16 tasks with fresh agents, not only the 5 that failed, under the same scoring and the same gate.
+
 ## If the gate is met
 
 A separate plan will be written and committed before any further run. It will compare the four setups in [context-graph-plan.md](context-graph-plan.md): tool search; with skills; with past work as a separate list; and the same information connected in a graph. Past work will come from the first rule version, so the later tasks also show whether old experience misleads the agent.
