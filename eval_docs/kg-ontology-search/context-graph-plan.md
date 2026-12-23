@@ -36,7 +36,7 @@ These 369 tasks, less the six faulty ones listed in finding 29, leave 363. Of th
 
 | Benchmark | Why not |
 |---|---|
-| Continual Orchestration Bench (arXiv 2612.00604) | Closest to repeated company work (128 episodes, 226 tools, policies that change), but not released yet. It has no skills and gives the agent every tool |
+| Continual Orchestration Bench (arXiv 2612.00604) | Closest to repeated company work (128 episodes, 226 tools, policies that change), and gives the agent every tool. It has no skills. Noted here as not released, which was out of date: its code and data are public, see finding 35 |
 | AutomationBench 1.5 (Zapier, MIT) | Policies hidden in the simulated apps, which is realistic. Only 30 public tasks, which its authors call easier, and not MCP servers |
 | Thinkingbox (Microsoft) | 507 tasks with shared policies and exact checks. The data could not be opened, and it needs a second model to play the user |
 | CRM-Agent-Bench (Salesforce) | 555 tasks. No public code or data found |

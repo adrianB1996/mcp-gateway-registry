@@ -692,3 +692,38 @@ Typical means the median.
 - AppWorld is public, and its apps were switched on by hand after the security scan, as in finding 33.
 
 **Checks:** all 18 transcripts were scanned. Every run used only the test's command and its own scratch files. No run came near the 600-call limit; the longest used 170.
+
+## 35. Continual Orchestration Bench is public and fits the graph question best of the benchmarks checked (2026-12-23, reading only, nothing downloaded or run)
+
+The user asked for a closer look at which benchmark to use. This comes from papers, READMEs, issue lists and a few source files. Parts of the longer papers were read as summaries.
+
+What the question needs: jobs that repeat, so past work can help; tools and rules that have to be found; exact checks; no paid keys; and room above tool search alone.
+
+| Benchmark | Jobs repeat | Rules to be found | Exact checks | Main problem |
+|---|---|---|---|---|
+| [Continual Orchestration Bench](https://github.com/amazon-science/continual_orchestration_bench) | Yes, 8 jobs with 16 versions each | Yes, inside the simulated apps | Yes | Only 8 kinds of job, and a non-commercial licence |
+| [SOPBench](https://github.com/Leezekun/SOPBench) | Yes, 830 cases (70 to 97 procedures, sources differ) | No, given in the prompt, but kept as separate text | Yes | No scores found for recent Claude models, and a 4B model already passes 67% |
+| [tau-Banking](https://github.com/sierra-research/tau2-bench) | Not known | Yes, 698 documents | Yes | Nearly 20 open issues about faulty or unclear task content |
+| [BizAgentBench](https://github.com/ant-intl/BizAgentBench) | No sign of it: in 10 of 50 tasks read, no job part appears twice | Yes, 789 documents | Yes | About 112 tool calls in a reference run |
+| [STATE-Bench](https://github.com/microsoft/STATE-Bench) | Built for it, 300 past runs supplied | Not stated | Partly | An AI judge scores some tasks, and official runs need a paid GPT model |
+| [ORGWorld](https://github.com/SecondAct-AI/ORGWorld) | Not known | Yes | Yes | Test code and 50 of 56 workdays not released |
+
+**Why it fits**, from its [paper](https://arxiv.org/html/2612.00604):
+
+- 128 tasks, 226 tools over 18 simulated business services. No simulated customer and no AI judge.
+- Halfway through, the company rules change without the request saying so. Old experience then becomes misleading, which a flat list of past work may handle worse than linked records.
+- There is room to improve. Claude Sonnet 5 passed 91 of 128 with no memory and 108 with simple notes on its past work. Each was run once, with no significance test.
+- Each task has a reference solution that passes, and wrong versions that were confirmed to fail.
+
+**What published results say about skills and past work:**
+
+- [Skills learned from past runs](https://arxiv.org/html/2611.01386v1) raised pass rates by 5 to 19 points on tau-Banking, AppWorld and EnterpriseOps-Gym. The authors sell the product tested, and the same tasks were used to learn and to score. AppWorld tasks that were only similar to a learned one mostly gained nothing.
+- [Three hand-over skill files on tau-Banking](https://arxiv.org/html/2606.06923) gave no clear gain in any of ten model and search combinations.
+
+**Limits of the choice:**
+
+- Eight kinds of job is a small base, and runs in a sequence are not independent. A result would hold for these jobs, not for business work in general.
+- The benchmark gives the agent every tool. Putting the tools behind registry search is our change, so scores will not compare with the paper's.
+- It has no ready-made skills. They would have to be written from its company rules.
+- The code is CC BY-NC 4.0 and the data CC BY-NC-ND 4.0: non-commercial use, and no sharing of altered data. The README also bars using the data to train AI models. The scripts we write around it would need checking before they are published.
+- Sonnet 5.5 may already be close to full marks. A small pilot has to check that first.
