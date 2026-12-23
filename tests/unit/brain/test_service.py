@@ -164,6 +164,27 @@ class TestUseCaseRecall:
         assert stored.use_case_vector == [1.0, 0.0]
         assert stored.use_case_terms == use_case.terms
 
+    async def test_a_close_match_leaves_out_weak_ones(self):
+        def past(search_id, vector, words, tool):
+            record = _record(60, search_id, used=[tool], outcome="succeeded")
+            terms = use_case_terms(words)
+            return record.model_copy(update={"use_case_vector": vector, "use_case_terms": terms})
+
+        refund = ToolRef(route="/billing", tool="refund")
+        repository = AsyncMock()
+        # The second scores 0.35: enough on its own, too little next to the first.
+        repository.learned_records.return_value = [
+            past("s1", [1.0, 0.0], "refund a duplicate charge", refund),
+            past("s2", [0.7, 0.714], "book annual leave", ToolRef(route="/hr", tool="book")),
+        ]
+        use_case = UseCase(vector=[1.0, 0.0], terms=use_case_terms("refund duplicate charge"))
+        with patch("registry.brain.service.visible_tools", AsyncMock(side_effect=lambda t, u: t)):
+            fields = await BrainService(repository).record_and_recall(
+                {"username": "alice"}, [1.0, 0.0], use_case
+            )
+
+        assert fields["worked_before"][0]["tools"] == [{"route": "/billing", "tool": "refund"}]
+
 
 def _locked_repository(free: bool) -> AsyncMock:
     repository = AsyncMock()

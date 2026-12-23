@@ -470,7 +470,8 @@ class Settings(BaseSettings):
     brain_min_score: float = Field(default=0.5, ge=0.0, le=1.0)
     # Hybrid score (mean of vector cosine and TF-IDF word cosine) a past search's
     # use case needs to count for a new search's use case. Chosen on the use-case
-    # replay's round 2 (eval finding 47).
+    # replay's round 2 (eval finding 47). A close match raises the cut-off
+    # (USE_CASE_SHARE_OF_BEST in registry/brain/constants.py).
     brain_use_case_min_score: float = Field(default=0.3, ge=0.0, le=1.0)
     # Matching past searches a tool needs before it is returned (an inferred
     # match may be a coincidence).

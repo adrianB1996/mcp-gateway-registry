@@ -6,6 +6,7 @@ import pytest
 
 from registry.brain.memory import (
     cosine,
+    use_case_cutoff,
     use_case_scores,
     use_case_terms,
     worked_before,
@@ -119,6 +120,24 @@ class TestUseCaseScores:
         entry = worked_before_scored(records, scores, min_score=0.3, min_obs=1, max_tools=8)
 
         assert [(t.route, t.tool) for t in entry.tools] == [("/billing", "refund")]
+
+
+class TestUseCaseCutoff:
+    RECORDS = [_record(GOAL, ["a/one"], day=1), _record(GOAL, ["a/two"], day=2)]
+
+    def test_follows_the_best_match(self):
+        assert use_case_cutoff(self.RECORDS, [0.9, 0.4], lowest=0.3) == pytest.approx(0.63)
+
+    def test_never_goes_below_the_lowest(self):
+        assert use_case_cutoff(self.RECORDS, [0.35, 0.1], lowest=0.3) == 0.3
+
+    def test_a_failed_search_does_not_raise_it(self):
+        records = [_record(GOAL, ["a/one"], outcome="failed"), self.RECORDS[1]]
+
+        assert use_case_cutoff(records, [1.0, 0.4], lowest=0.3) == 0.3
+
+    def test_no_past_searches(self):
+        assert use_case_cutoff([], [], lowest=0.3) == 0.3
 
 
 def _names(entry):

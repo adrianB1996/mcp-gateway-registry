@@ -28,6 +28,7 @@ from .constants import (
 from .learning import Call, ChainRule, learn
 from .memory import (
     cosine,
+    use_case_cutoff,
     use_case_scores,
     worked_before_flows,
     worked_before_scored,
@@ -206,7 +207,7 @@ class BrainService:
     ) -> list[dict[str, Any]]:
         if use_case:
             scores = use_case_scores(past, use_case.vector, use_case.terms)
-            min_score = settings.brain_use_case_min_score
+            min_score = use_case_cutoff(past, scores, settings.brain_use_case_min_score)
         else:
             scores = [cosine(record.vector, query_vector) for record in past]
             min_score = settings.brain_min_score

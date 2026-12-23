@@ -24,6 +24,9 @@ SKILL_CONTENT_PATH: str = r"^/api/skills/([^/]+)/content$"
 # must share with a skill before the entry names it.
 SKILL_SEARCH_RESULTS: int = 5
 SKILL_MIN_COVER: int = 2
+# A past search counts for a new use case when it scores at least this share of the
+# closest successful one, so weak matches do not crowd out a close one (eval finding 74).
+USE_CASE_SHARE_OF_BEST: float = 0.7
 # Usernames that name nobody; the brain learns nothing from these callers.
 NO_USER_NAMES: frozenset[str] = frozenset({"", "anonymous", "unknown", "none", "null"})
 

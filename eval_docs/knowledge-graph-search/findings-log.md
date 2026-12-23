@@ -915,3 +915,15 @@ Arm C is ahead in each pair of runs. Arm B falls from round 1 to round 3 because
 - **So what**: PR 1 already does hybrid search. Most of its gain comes from giving each tool its own vector. BM25 is not worth adding to it. BM25 settings were standard and untuned, and a corpus with many ids or rare terms could favour it.
 - **Action**: keep the simple keyword score, which matches how the registry ranks everything else. No BM25 follow-up.
 - **Status**: done.
+
+## 74. A memory cut-off that follows the best match drops wrong tools, as long as the lowest score stays at 0.3
+
+- **Found**: personal memory now counts a past search only when its use case scores at least 0.3 and at least 70% of the closest successful one. [cutoff-replay](../../evaluations/knowledge-graph-search/runs/2026-12-23-cutoff-replay/run.md) compared it with the old rule (0.3 alone) on the three brain-off runs with agent-written use cases:
+  - repeated goals: wrong tools per task 0.88 to 0.72 (-0.16, interval -0.23 to -0.09), expected tools recalled 68.1% to 67.3% (-0.008, interval -0.019 to 0.000);
+  - held-out goals: no change.
+- **The version planned first failed.** It also lowered the lowest score to 0.2. That recalled more on repeated goals (80.1%), but on held-out goals it added 2.41 wrong tools per task instead of 0.38. ToolRet and MCP-Atlas had not shown this, because they count needed tools and not wrong ones. The version with 0.3 was chosen after seeing that failure.
+- **On the benchmarks, with 0.3 kept** (the same questions as finding 45 on `feat/kg-ontology-search`, scored a second time): repeated ToolRet jobs 40.9% to 81.4% with every needed tool shown, new and one-tool questions level, and MCP-Atlas level (55.3% to 55.5%).
+- **So what**: the gain is large where one caller, or a shared memory, holds many loosely similar jobs, and small in a short personal history. It costs almost nothing elsewhere.
+- **Limits**: the replay gives each past search all of its task's tools, as finding 47's does. It measures recall, not completion. Shared use cases keep their own cut-off, which was not tested.
+- **Action**: added as `USE_CASE_SHARE_OF_BEST` in `registry/brain/constants.py`. Failed searches do not raise the cut-off. Matching by query, without a use case, is unchanged.
+- **Status**: done. No agent run has been made with it.

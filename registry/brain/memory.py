@@ -22,6 +22,7 @@ from .constants import (
     SCOPE_YOU,
     TERM_HASH_CHARS,
     TERM_STOPWORDS,
+    USE_CASE_SHARE_OF_BEST,
 )
 from .schemas import (
     SearchRecord,
@@ -101,6 +102,26 @@ def use_case_scores(
         lexical = sparse_cosine(_tfidf(record.use_case_terms, idf), new_weights)
         scores.append((cosine(record.use_case_vector, vector) + lexical) / 2)
     return scores
+
+
+def use_case_cutoff(
+    records: list[SearchRecord],
+    scores: list[float],
+    lowest: float,
+) -> float:
+    """The score a past search's use case needs to count, following the best match.
+
+    Args:
+        records: The caller's learned search records.
+        scores: One score per record, from ``use_case_scores``.
+        lowest: The cut-off never goes below this.
+
+    Returns:
+        ``USE_CASE_SHARE_OF_BEST`` of the best score among searches that succeeded,
+        or ``lowest`` when that is higher.
+    """
+    succeeded = [s for s, r in zip(scores, records, strict=True) if r.outcome == OUTCOME_SUCCEEDED]
+    return max(lowest, USE_CASE_SHARE_OF_BEST * max(succeeded, default=0.0))
 
 
 def _tool_stats(
