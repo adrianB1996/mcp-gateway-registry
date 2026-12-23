@@ -4,8 +4,10 @@
 import argparse
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 SERVICE_URL: str = "http://127.0.0.1:8766"
 TIMEOUT_SECONDS: float = 180.0
@@ -25,6 +27,20 @@ def _request(
             return json.loads(response.read().decode("utf-8"))["text"]
     except urllib.error.HTTPError as error:
         return f"Error: {error.read().decode('utf-8', 'replace')}"
+
+
+def _show(
+    run: str,
+    text: str,
+) -> None:
+    """Save the whole reply, note its length and file, then print it."""
+    path = Path(__file__).resolve().parent / run / f"reply-{time.time_ns()}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    # On stderr, so the note survives "| head" and does not break "| python".
+    print(f"[whole reply: {len(text)} characters, in {path.as_posix()}]", file=sys.stderr)
+    sys.stderr.flush()
+    print(text)
 
 
 def _parse_args() -> argparse.Namespace:
@@ -54,7 +70,7 @@ def main() -> int:
         print(_request(path, {}))
         return 0
     if args.command == "search":
-        print(_request(path, {"text": args.text}))
+        _show(args.run, _request(path, {"text": args.text}))
         return 0
     raw = sys.stdin.read() if args.arguments == "-" else args.arguments
     try:
@@ -62,7 +78,7 @@ def main() -> int:
     except json.JSONDecodeError as error:
         print(f"Error: the arguments are not a JSON object: {error}")
         return 1
-    print(_request(path, {"tool": args.tool, "arguments": arguments}))
+    _show(args.run, _request(path, {"tool": args.tool, "arguments": arguments}))
     return 0
 
 

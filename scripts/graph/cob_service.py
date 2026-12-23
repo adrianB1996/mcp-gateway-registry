@@ -78,7 +78,7 @@ How to work:
 
 About this system:
 - It is a test system. The company, its people and its records are made up, you have your own private copy, and nothing you do reaches a real person. The request is approved.
-- Use only the commands above to get information or change anything. You may filter their output and run them in loops or short scripts. If a reply is long, save it to a file in {folder} and read it from there. Do not read, list or search any other files on this machine, and do not use the web.
+- Use only the commands above to get information or change anything. You may filter their output and run them in loops or short scripts. Search and call also save each whole reply to a file in {folder}, and print a note with its length and file name. Keep any files of your own in that folder too. Do not read, list or search any other files on this machine, and do not use the web.
 
 The request:
 {request}"""

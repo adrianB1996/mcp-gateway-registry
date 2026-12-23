@@ -38,7 +38,15 @@ At the rate Sonnet 5 failed in the published runs, about 4 of 16 would fail, so 
 
 11 of 16 passed on both scores. The 5 failures are in 3 jobs, so the gate is met on its numbers. All 5 come from agents cutting long replies short, which is mostly an effect of the command-line setup, so the four-setup test does not start on this result. Details: finding 37.
 
-**Proposed, not yet decided or run**: change the test command so every reply starts with its full length and the file holding all of it. Say nothing about the jobs. Then repeat all 16 tasks with fresh agents, not only the 5 that failed, under the same scoring and the same gate.
+## Repeat with whole replies, fixed before any repeat run
+
+The user approved this on 2026-12-23, after seeing the result above.
+
+- **The one change**: search and call now save every whole reply to a file in the agent's own folder and print a note with its length and file name. The note goes to the error stream, so it still shows when the reply is cut. The brief says this in place of "If a reply is long, save it to a file". Nothing else in the brief, tools or search changes, and nothing is said about the jobs.
+- **Runs**: all 16 tasks again, not only the 5 that failed, each with a fresh Sonnet 5.5 agent. The work folder is new, so no agent can see files from the first round.
+- **Scoring and gate**: unchanged. The gate is judged on the repeat alone. The two rounds are not added together or picked between.
+- **Also reported**: for each failure, whether the record the agent needed was sent, and whether the agent saw it.
+- **If the gate is met again** but the failures still come from cut replies, the four-setup test does not start on it. If the gate is not met, this benchmark is dropped for the graph question.
 
 ## If the gate is met
 
