@@ -907,3 +907,18 @@ The two leads over the wiki with a search index come from crashes. Gemini's agen
 - Each agent was built once, so differences between designs are mixed with luck in the build.
 - "Not settled" is not proof of a tie. A gain of up to about 6 points over the two best rivals is still possible.
 - One airline, one support system, one agent model. It says nothing about finding tools, or about links to past work, skills and goals, which is the wider graph the user has in mind.
+
+## 41. PAST-Bench does not suit the past-work question: ordinary search already finds the right history (2026-12-23, no agents run)
+
+**Question**: can [PAST-Bench](https://github.com/Gen-Verse/PAST-Bench) fairly test whether linking past work to goals, skills and tools helps an agent? Read at commit `e0211224`, Apache 2.0. Nothing from it was run.
+
+**What it is**: 26 separate families of office jobs, 204 episodes. An agent does some jobs, then gets 60 follow-ups in fresh sessions where the earlier work should help.
+
+**Why it does not fit**
+
+- **Little to find.** With all 62 earlier episodes in one pile, plain word search on the prompt puts the right family in the top 3 for 59 of the 60 follow-ups, and first for 50. With the sentences that hint at saved work removed, it is 56 and 50. This was a quick check, not planned in advance, and it counts any episode of the right family as found.
+- **The prompts give it away.** 42 of the 60 follow-ups mention saved skills, prior work or history, often as an order to open them.
+- **Little to connect.** Each family stands alone, with a handful of tools and no links to other families.
+- **The score rewards the method, not only the result.** 58 of the 60 follow-ups have their score capped, usually at 0.25, when the agent does not use its own saved store in the expected way. An AI judge, which needs a paid key as shipped, gives part of the score.
+
+**What it means**: not used. It asks whether an agent saves and reuses its own lessons, which is a different question. The public benchmarks checked so far either have no past work, or make it too easy to find for links to matter.
