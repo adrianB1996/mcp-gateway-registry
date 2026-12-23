@@ -25,7 +25,6 @@ logger = logging.getLogger(__name__)
 
 SEED: int = 20261223
 MARGIN: float = 0.03
-MAIN_LEVEL: str = "5,000 jobs"
 PLANNED: tuple[tuple[str, str], ...] = (
     ("skills graph", "skills list"),
     ("skills graph", "used-together counts"),
@@ -64,14 +63,14 @@ def _verdict(
 
 def compare(
     results: list[dict],
+    level: str,
     measure: str,
 ) -> list[dict]:
     """Run the planned comparisons with Holm correction over all of them."""
     tests = []
     for method, against in PLANNED:
         gains = [
-            _score(r, MAIN_LEVEL, method, measure) - _score(r, MAIN_LEVEL, against, measure)
-            for r in results
+            _score(r, level, method, measure) - _score(r, level, against, measure) for r in results
         ]
         rng = random.Random(SEED)  # nosec B311 - reproducible resampling, not cryptography
         interval = _bootstrap(gains, rng)
@@ -131,7 +130,7 @@ def main() -> None:
     for level in levels:
         _table(groups, level, args.measure)
     logger.info("Planned comparisons")
-    for test in compare(main_set, args.measure):
+    for test in compare(main_set, levels[0], args.measure):
         low, high = test["interval"]
         logger.info(
             f"  {test['method']} against {test['against']}: {test['gain'] * 100:+.1f} points, "

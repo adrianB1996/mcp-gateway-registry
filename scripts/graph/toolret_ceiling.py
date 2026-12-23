@@ -42,7 +42,10 @@ Links = dict[str, Counter]
 
 
 class ToolSearch:
-    """The registry's improved tool search over ToolRet's tools, as it runs on DocumentDB."""
+    """The registry's improved tool search, as it runs on DocumentDB.
+
+    A tool may name its server under ``server``. ToolRet's tools have none.
+    """
 
     def __init__(
         self,
@@ -64,7 +67,8 @@ class ToolSearch:
         self.ids = list(tools)
         self._docs = []
         for tool_id, tool in tools.items():
-            doc = build_tool_documents("", {}, [tool], True)[0]
+            server = tool.get("server", {})
+            doc = build_tool_documents(server.get("path", ""), server, [tool], True)[0]
             # Results leave out the id, so carry it in a returned field that no score reads.
             self._docs.append(doc | {"_id": tool_id, "ui_resource_uri": tool_id})
         texts = [doc["text_for_embedding"] for doc in self._docs]
