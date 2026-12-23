@@ -91,3 +91,10 @@ If the rule is adopted, the change is a few lines in the registry's memory code 
 - Memory's list gives names without inputs, so an agent may need another search before it can call one.
 - Memory here is shared by everyone and has no 500-record limit. The live registry has one.
 - This measures finding tools. Better search did not lead to clearly more finished tasks before (finding 27), so any agent test needs its own plan.
+
+## Result, 2026-12-23
+
+- **The new rule clearly beats the live rule on both benchmarks and clearly loses nowhere, but misses one condition.** Cut to the live rule's list length, it is 0.9 points below it on MCP-Atlas, a practical tie where the plan asked for at least level. The result is therefore a win on ToolRet and not settled on MCP-Atlas. Using it is left to the user.
+- **Request splitting is not added for every request.** It clearly wins on new jobs and clearly loses on one-tool questions.
+
+Details: finding 45.

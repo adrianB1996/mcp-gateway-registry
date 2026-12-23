@@ -1040,3 +1040,51 @@ The user supplied a research summary. Four of its papers were checked against ar
 **What it means**: drop the graph for finding tools. Keep memory on top of the improved tool search, and work next on how far to trust a match, for example giving memory more places only when the match is strong. Request splitting for new jobs is worth trying with it.
 
 **Correction, 2026-12-23: the live registry lays its reply out differently.** This test gave every method the same 10 places, so memory and skills pushed out search results. That is fair for comparing methods with each other, and the result on the graph's links stands. It is not what an agent sees. By default a live search returns up to 6 tools, skills as separate entries with a name and description, and memory as a separate list of up to 8 tool names that replaces nothing. Rescoring the same questions in that layout (exploration): one-tool questions go from 61.7% to 66.0% with memory at the live settings, and new jobs from 13.1% to 20.4%. So the live settings do not make search worse, as the section on settings says they do. Their cost is 3 to 7 more tool names per reply on average. The other fixed-place figures above should not be read as live results.
+
+## 45. A memory cut-off that follows the best match doubles full sets on repeated ToolRet jobs; on MCP-Atlas its gain comes from a longer list (2026-12-23, fixed before the run)
+
+**Question**: can one memory rule do well on both benchmarks? The new rule uses only past jobs that score at least 70% as high as the best match. The live rule uses every past job scoring at least 0.3. Both list up to 8 tools, next to 6 from search, as the live registry replies. Design and decision rules: [memory-match-plan.md](memory-match-plan.md). Script: `scripts/graph/memory_match.py`.
+
+**Data**: 3,000 ToolRet questions not used before, 1,000 in each group, with 34,089 past questions. MCP-Atlas with its halves swapped, so its 250 history tasks are the test. ToolRet columns are questions with every needed tool shown. MCP-Atlas is the share of needed tools shown. The average number of tools shown is in brackets.
+
+| Method | ToolRet repeated | ToolRet new | ToolRet one tool | MCP-Atlas |
+|---|---|---|---|---|
+| Search alone | 7.0% (6.0) | 7.7% (6.0) | 58.9% (6.0) | 19.9% (6.0) |
+| Memory, live rule | 40.9% (13.3) | 16.6% (13.3) | 66.8% (12.5) | 55.3% (10.2) |
+| Memory, strict rule (0.6) | 73.1% (8.7) | 10.8% (7.4) | 60.8% (6.5) | 24.0% (6.2) |
+| Memory, new rule | 81.4% (10.7) | 18.3% (12.7) | 67.5% (12.3) | 65.3% (12.6) |
+| Memory, new rule, cut to the live rule's length | 81.4% (10.7) | 18.2% (12.6) | 67.2% (11.7) | 54.4% (10.0) |
+| Request splitting | 11.9% (6.0) | 12.9% (6.0) | 44.4% (6.0) | 23.3% (6.0) |
+| Request splitting, memory by the new rule | 82.1% (10.7) | 24.5% (12.8) | 60.1% (12.5) | 66.9% (12.5) |
+
+**Planned comparisons** (points, 95% interval, verdict, Holm over all 12):
+
+| Group | New rule against live | New rule against strict | Adding request splitting to the new rule |
+|---|---|---|---|
+| ToolRet repeated | +40.5 (+37.3 to +43.7), clear win | +8.3 (+5.9 to +10.7), clear win | +0.7 (-0.1 to +1.5), practical tie |
+| ToolRet new | +1.7 (+0.3 to +3.1), not settled | +7.5 (+5.8 to +9.2), clear win | +6.2 (+4.0 to +8.4), clear win |
+| ToolRet one tool | +0.7 (-0.3 to +1.7), practical tie | +6.7 (+5.2 to +8.3), clear win | -7.4 (-9.8 to -5.0), clear loss |
+| MCP-Atlas | +10.0 (+6.7 to +13.4), clear win | +41.3 (+37.2 to +45.4), clear win | +1.6 (0.0 to +3.2), not settled |
+
+**By the plan's rules**
+
+- **The new rule is not fully adopted.** It clearly beats the live rule on both benchmarks and clearly loses nowhere. But it also had to score at least as well at the live rule's list length, and on MCP-Atlas it scores 0.9 points lower there (-2.9 to +1.1). That is a practical tie, not a pass. So the ToolRet win counts, and the MCP-Atlas win comes from showing 2.4 more tool names.
+- **Request splitting is not added for every request.** It helps new jobs that need several tools, and harms requests that need one: the parts pull in tools the request did not need.
+
+**Why the new rule helps on repeated jobs**: under the live rule the best match competes with many weak ones, and the tools they share fill the 8 places. Keeping only the close matches gives a shorter and better list, 10.7 tools instead of 13.3.
+
+**Reported with no claim**
+
+- **Mistakes in a fifth of the past work** change little: the new rule still leads by 40.0 points on repeated ToolRet jobs and 9.7 on MCP-Atlas.
+- **Personal memory on MCP-Atlas**, 10 made-up people: 31.5% with the live rule and 45.7% with the new one. At equal length they tie (31.4%).
+- **Context**: memory adds about 40 to 110 tokens to a reply of 330 to 550, since it lists names only.
+- **Memory by either rule clearly beats search alone in all four groups.** The live settings do not harm search in the live layout, which confirms the correction to finding 44.
+
+**Limits**
+
+- ToolRet's repeated questions come from the same generator as the past work, so real repeats will match less closely. The 40-point gain is a best case.
+- The MCP-Atlas tasks were past work in earlier tests, so they are not fully fresh.
+- Memory lists names without inputs, so an agent may need another search before a call. Whether more needed tools means more finished tasks is not tested.
+- No 500-record limit was applied. The live registry has one.
+
+**What it means**: the new rule is better or level everywhere at the same limit of 8 tools, and never clearly worse at equal length. Whether to put it in the memory branch is a judgement for the user, since one condition was missed. Request splitting should be left to the agent, for requests with several parts.
